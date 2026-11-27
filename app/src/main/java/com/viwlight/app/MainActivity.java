@@ -31,6 +31,23 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.net.URLEncoder;
+import java.io.File;
+import java.io.FileOutputStream;
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.ScrollView;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class MainActivity extends Activity {
 
@@ -104,6 +121,7 @@ public class MainActivity extends Activity {
         });
 
         setContentView(root);
+        paneA.web.post(() -> openLink(getIntent()));
         rebuild();
     }
 
@@ -122,6 +140,7 @@ public class MainActivity extends Activity {
         TextView tag = label(key, 13);
         tag.setTextColor(ACCENT);
         bar.addView(tag, new LinearLayout.LayoutParams(dp(28), -1));
+        bar.addView(vline(), vlp());
 
         p.url = new EditText(this);
         p.url.setSingleLine(true);
@@ -141,6 +160,14 @@ public class MainActivity extends Activity {
         TextView reload = label("\u27F3", 18);
         reload.setOnClickListener(v -> p.web.reload());
         bar.addView(reload, new LinearLayout.LayoutParams(dp(40), -1));
+        bar.addView(vline(), vlp());
+        IconView save = new IconView(this, 0);
+        save.setOnClickListener(v -> saveShortcut(p));
+        bar.addView(save, new LinearLayout.LayoutParams(dp(36), -1));
+        bar.addView(vline(), vlp());
+        IconView menu = new IconView(this, 1);
+        menu.setOnClickListener(v -> showShortcuts(p));
+        bar.addView(menu, new LinearLayout.LayoutParams(dp(36), -1));
         p.root.addView(bar, new LinearLayout.LayoutParams(-1, dp(36)));
 
         p.web = new WebView(this);
@@ -255,6 +282,322 @@ public class MainActivity extends Activity {
 
     int dp(int v) {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        openLink(i);
+    }
+
+    void openLink(Intent i) {
+        if (i == null || !Intent.ACTION_VIEW.equals(i.getAction()) || i.getData() == null) return;
+        paneA.web.loadUrl(i.getDataString());
+        paneA.url.setText(i.getDataString());
+        mode = 0;
+        applyLayout();
+        setFocused(paneA);
+    }
+
+    class IconView extends View {
+        final int type;
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        IconView(Context c, int type) {
+            super(c);
+            this.type = type;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(dp(2));
+            paint.setColor(Color.WHITE);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, r = dp(8);
+            if (type == 0) {
+                c.drawRoundRect(cx - r, cy - r, cx + r, cy + r, dp(3), dp(3), paint);
+                c.drawLine(cx - dp(4), cy, cx + dp(4), cy, paint);
+                c.drawLine(cx, cy - dp(4), cx, cy + dp(4), paint);
+            } else {
+                for (int i = -1; i <= 1; i++) {
+                    c.drawLine(cx - r, cy + i * dp(5), cx + r, cy + i * dp(5), paint);
+                }
+            }
+        }
+    }
+
+    static final int GRAY = Color.parseColor("#8A94A6");
+    static final int LINE = Color.parseColor("#2B313B");
+
+    GradientDrawable round(int fill, int radiusDp, int stroke) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill);
+        g.setCornerRadius(dp(radiusDp));
+        g.setStroke(dp(1), stroke);
+        return g;
+    }
+
+    View pad(View v) {
+        FrameLayout f = new FrameLayout(this);
+        f.setPadding(dp(20), dp(8), dp(20), 0);
+        f.addView(v, new FrameLayout.LayoutParams(-1, -2));
+        return f;
+    }
+
+    EditText nameInput(String text) {
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setText(text);
+        e.setSelectAllOnFocus(true);
+        return e;
+    }
+
+    View vline() {
+        View v = new View(this);
+        v.setBackgroundColor(Color.parseColor("#3A4250"));
+        return v;
+    }
+
+    LinearLayout.LayoutParams vlp() {
+        return new LinearLayout.LayoutParams(dp(1), dp(18));
+    }
+
+    void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
+
+    File shotDir() {
+        File d = new File(getFilesDir(), "shots");
+        d.mkdirs();
+        return d;
+    }
+
+    JSONArray loadShortcuts() {
+        try {
+            return new JSONArray(prefs.getString("shortcuts", "[]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    Bitmap snapshot(WebView w) {
+        try {
+            int ww = w.getWidth(), hh = w.getHeight();
+            if (ww <= 0 || hh <= 0) return null;
+            Bitmap full = Bitmap.createBitmap(ww, hh, Bitmap.Config.ARGB_8888);
+            w.draw(new Canvas(full));
+            int tw = 360, th = Math.max(1, hh * tw / ww);
+            Bitmap small = Bitmap.createScaledBitmap(full, tw, th, true);
+            full.recycle();
+            return th > 200 ? Bitmap.createBitmap(small, 0, 0, tw, 200) : small;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    void saveShortcut(final Pane p) {
+        final String url = p.web.getUrl();
+        if (url == null || !url.startsWith("http")) {
+            toast("Open a page first");
+            return;
+        }
+        final Bitmap shot = snapshot(p.web);
+        String t = p.web.getTitle();
+        String host = Uri.parse(url).getHost();
+        final EditText name = nameInput(t != null && !t.trim().isEmpty() ? t : (host != null ? host : url));
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Save shortcut")
+                .setView(pad(name))
+                .setPositiveButton("Save", (d, w) -> addShortcut(name.getText().toString(), url, shot))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    void addShortcut(String name, String url, Bitmap shot) {
+        try {
+            JSONArray arr = loadShortcuts();
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                if (o.getString("url").equals(url)) {
+                    new File(shotDir(), o.getString("id") + ".jpg").delete();
+                } else {
+                    out.put(o);
+                }
+            }
+            String id = String.valueOf(System.currentTimeMillis());
+            JSONObject n = new JSONObject();
+            n.put("id", id);
+            n.put("name", name.trim().isEmpty() ? url : name.trim());
+            n.put("url", url);
+            out.put(n);
+            if (shot != null) {
+                FileOutputStream f = new FileOutputStream(new File(shotDir(), id + ".jpg"));
+                shot.compress(Bitmap.CompressFormat.JPEG, 80, f);
+                f.close();
+            }
+            prefs.edit().putString("shortcuts", out.toString()).apply();
+            toast("Shortcut saved");
+        } catch (Exception e) {
+            toast("Could not save");
+        }
+    }
+
+    void deleteShortcut(String id) {
+        try {
+            JSONArray arr = loadShortcuts();
+            JSONArray out = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                if (!o.getString("id").equals(id)) out.put(o);
+            }
+            new File(shotDir(), id + ".jpg").delete();
+            prefs.edit().putString("shortcuts", out.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    void renameShortcut(final Dialog dlg, final Pane p, final LinearLayout list, final String id, String old) {
+        final EditText in = nameInput(old);
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Rename")
+                .setView(pad(in))
+                .setPositiveButton("Save", (d, w) -> {
+                    try {
+                        JSONArray arr = loadShortcuts();
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject o = arr.getJSONObject(i);
+                            if (o.getString("id").equals(id) && !in.getText().toString().trim().isEmpty()) {
+                                o.put("name", in.getText().toString().trim());
+                            }
+                        }
+                        prefs.edit().putString("shortcuts", arr.toString()).apply();
+                    } catch (Exception ignored) {
+                    }
+                    fillShortcuts(dlg, p, list);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    void showShortcuts(final Pane p) {
+        final Dialog dlg = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setBackground(round(BG, 16, LINE));
+        col.setPadding(dp(10), dp(8), dp(10), dp(10));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = label("Shortcuts", 16);
+        title.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        title.setPadding(dp(6), 0, 0, 0);
+        head.addView(title, new LinearLayout.LayoutParams(0, -1, 1f));
+        TextView close = label("\u2715", 16);
+        close.setOnClickListener(v -> dlg.dismiss());
+        head.addView(close, new LinearLayout.LayoutParams(dp(40), -1));
+        col.addView(head, new LinearLayout.LayoutParams(-1, dp(40)));
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(list, new ScrollView.LayoutParams(-1, -2));
+        col.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+        fillShortcuts(dlg, p, list);
+
+        dlg.setContentView(col);
+        dlg.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        dlg.show();
+        int sw = getResources().getDisplayMetrics().widthPixels;
+        int sh = getResources().getDisplayMetrics().heightPixels;
+        dlg.getWindow().setLayout((int) (sw * 0.94f), (int) (sh * 0.75f));
+    }
+
+    void fillShortcuts(final Dialog dlg, final Pane p, final LinearLayout list) {
+        list.removeAllViews();
+        JSONArray arr = loadShortcuts();
+        if (arr.length() == 0) {
+            TextView e = label("No shortcuts yet.\nTap the box icon to save a page.", 13);
+            e.setTextColor(GRAY);
+            e.setPadding(dp(8), dp(40), dp(8), dp(40));
+            list.addView(e);
+            return;
+        }
+        LinearLayout row = null;
+        for (int i = 0; i < arr.length(); i++) {
+            try {
+                JSONObject o = arr.getJSONObject(i);
+                if (i % 2 == 0) {
+                    row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+                }
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1f);
+                cp.setMargins(dp(4), dp(4), dp(4), dp(4));
+                row.addView(makeCard(dlg, p, list, o), cp);
+            } catch (Exception ignored) {
+            }
+        }
+        if (row != null && arr.length() % 2 == 1) {
+            LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(0, 1, 1f);
+            fp.setMargins(dp(4), dp(4), dp(4), dp(4));
+            row.addView(new View(this), fp);
+        }
+    }
+
+    View makeCard(final Dialog dlg, final Pane p, final LinearLayout list, JSONObject o) throws Exception {
+        final String id = o.getString("id");
+        final String name = o.getString("name");
+        final String url = o.getString("url");
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(BAR, 12, LINE));
+        card.setClipToOutline(true);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView nm = label(name, 12);
+        nm.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        nm.setSingleLine(true);
+        nm.setEllipsize(TextUtils.TruncateAt.END);
+        nm.setPadding(dp(8), 0, 0, 0);
+        head.addView(nm, new LinearLayout.LayoutParams(0, -1, 1f));
+        TextView x = label("\u2715", 12);
+        x.setTextColor(GRAY);
+        x.setOnClickListener(v -> {
+            deleteShortcut(id);
+            fillShortcuts(dlg, p, list);
+        });
+        head.addView(x, new LinearLayout.LayoutParams(dp(30), -1));
+        card.addView(head, new LinearLayout.LayoutParams(-1, dp(30)));
+
+        Bitmap bmp = BitmapFactory.decodeFile(new File(shotDir(), id + ".jpg").getPath());
+        if (bmp != null) {
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setImageBitmap(bmp);
+            card.addView(iv, new LinearLayout.LayoutParams(-1, dp(84)));
+        } else {
+            TextView ph = label(name.substring(0, 1).toUpperCase(), 28);
+            ph.setTextColor(ACCENT);
+            ph.setBackgroundColor(BAR_FOCUS);
+            card.addView(ph, new LinearLayout.LayoutParams(-1, dp(84)));
+        }
+
+        card.setOnClickListener(v -> {
+            dlg.dismiss();
+            p.web.loadUrl(url);
+            p.url.setText(url);
+            setFocused(p);
+        });
+        card.setOnLongClickListener(v -> {
+            renameShortcut(dlg, p, list, id, name);
+            return true;
+        });
+        return card;
     }
 
     void showOnly(Pane p) {
