@@ -76,6 +76,47 @@ public class MainActivity extends Activity {
     boolean stacked = true;  // true = one above the other, false = side by side
     float ratio = 0.5f;
     ValueCallback<Uri[]> fileCallback;
+    static final int MAX_LIVE = 4;
+    java.util.LinkedHashMap<String, WebView> live = new java.util.LinkedHashMap<>(16, 0.75f, true);
+    java.util.HashMap<String, Bundle> frozen = new java.util.HashMap<>();
+    String lastShortcutId;
+    static final String HOOK_JS = "(function(){if(window.__vwHook)return;window.__vwHook=1;"
+            + "var c=HTMLAnchorElement.prototype.click;"
+            + "HTMLAnchorElement.prototype.click=function(){if(this.download)window.__vwName=this.download;return c.apply(this,arguments);};"
+            + "document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[download]');if(a)window.__vwName=a.download;},true);"
+            + "})();";
+
+    class BlobSaver {
+        @android.webkit.JavascriptInterface
+        public void save(String b64, String name, String mime) {
+            try {
+                byte[] data = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    android.content.ContentValues cv = new android.content.ContentValues();
+                    cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name);
+                    cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, mime);
+                    cv.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    Uri uri = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    java.io.OutputStream os = getContentResolver().openOutputStream(uri);
+                    os.write(data);
+                    os.close();
+                } else {
+                    File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                    dir.mkdirs();
+                    FileOutputStream os = new FileOutputStream(new File(dir, name));
+                    os.write(data);
+                    os.close();
+                }
+                toast("Saved to Downloads: " + name);
+            } catch (Exception e) {
+                toast("Download failed");
+            }
+        }
+
+        void toast(String m) {
+            runOnUiThread(() -> Toast.makeText(MainActivity.this, m, Toast.LENGTH_SHORT).show());
+        }
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -94,7 +135,7 @@ public class MainActivity extends Activity {
 
         container = new LinearLayout(this);
         root.addView(container, new LinearLayout.LayoutParams(-1, 0, 1f));
-        root.addView(buildBottomBar(), new LinearLayout.LayoutParams(-1, dp(44)));
+        root.addView(buildBottomBar(), new LinearLayout.LayoutParams(-1, dp(32)));
 
         paneA = makePane("A", prefs.getString("urlA", "https://claude.ai"));
         paneB = makePane("B", prefs.getString("urlB", "https://multibundle.vercel.app"));
@@ -164,7 +205,13 @@ public class MainActivity extends Activity {
         bar.addView(vline(), vlp());
 
         TextView reload = label("\u27F3", 18);
-        reload.setOnClickListener(v -> p.web.reload());
+        reload.setTextColor(SOFT);
+        reload.setOnClickListener(v -> {
+            String typed = p.url.getText().toString();
+            String cur = p.web.getUrl();
+            if (cur == null || !normalize(typed).equals(cur)) go(p, typed);
+            else p.web.reload();
+        });
         tapFx(reload);
         bar.addView(reload, new LinearLayout.LayoutParams(dp(40), -1));
         bar.addView(vline(), vlp());
@@ -179,10 +226,13 @@ public class MainActivity extends Activity {
         bar.addView(menu, new LinearLayout.LayoutParams(dp(36), -1));
         p.root.addView(bar, new LinearLayout.LayoutParams(-1, dp(36)));
 
+        p.web = newWeb();
+        if (false) {
         p.web = new WebView(this);
         WebSettings s = p.web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
+        p.web.addJavascriptInterface(new BlobSaver(), "VwBlob");
         s.setLoadWithOverviewMode(true);
         s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
         CookieManager cm = CookieManager.getInstance();
@@ -204,6 +254,11 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView v, String u) {
                 if (!p.url.hasFocus()) p.url.setText(u);
+                v.evaluateJavascript("(function(){if(window.__vwHook)return;window.__vwHook=1;"
+                        + "var c=HTMLAnchorElement.prototype.click;"
+                        + "HTMLAnchorElement.prototype.click=function(){if(this.download)window.__vwName=this.download;return c.apply(this,arguments);};"
+                        + "document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[download]');if(a)window.__vwName=a.download;},true);"
+                        + "})();", null);
             }
         });
 
@@ -224,7 +279,7 @@ public class MainActivity extends Activity {
 
         p.web.setDownloadListener((u, ua, cd, mime, len) -> {
             try {
-                DownloadManager.Request r = new DownloadManager.Request(Uri.parse(u));
+DownloadManager.Request
                 String cookies = CookieManager.getInstance().getCookie(u);
                 if (cookies != null) r.addRequestHeader("Cookie", cookies);
                 r.addRequestHeader("User-Agent", ua);
@@ -244,10 +299,192 @@ public class MainActivity extends Activity {
             return false;
         });
 
-        p.root.addView(p.web, new LinearLayout.LayoutParams(-1, 0, 1f));
+p.root.addView(p.web, new LinearLayout.LayoutParams(-1, 0, 1f))
         p.url.setText(start);
         p.web.loadUrl(normalize(start));
         return p;
+    }
+
+    Pane paneOf(WebView v) {
+        if (paneA != null && paneA.web == v) return paneA;
+        if (paneB != null && paneB.web == v) return paneB;
+        return null;
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
+    WebView newWeb() {
+        final WebView w = new WebView(this);
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setLoadWithOverviewMode(true);
+        s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
+        w.addJavascriptInterface(new BlobSaver(), "VwBlob");
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookies(w, true);
+
+        w.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                String u = r.getUrl().toString();
+                if (u.startsWith("http://") || u.startsWith("https://")) return false;
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl()));
+                } catch (Exception ignored) {
+                }
+                return true;
+            }
+
+            @Override
+            public void onPageStarted(WebView v, String u, Bitmap f) {
+                Pane pp = paneOf(v);
+                if (pp != null && !pp.url.hasFocus()) pp.url.setText(u);
+            }
+
+            @Override
+            public void onPageFinished(WebView v, String u) {
+                Pane pp = paneOf(v);
+                if (pp != null && !pp.url.hasFocus()) pp.url.setText(u);
+                v.evaluateJavascript(HOOK_JS, null);
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail d) {
+                recoverWeb(v);
+                return true;
+            }
+        });
+
+        w.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                fileCallback = cb;
+                try {
+                    startActivityForResult(params.createIntent(), REQ_FILE);
+                } catch (Exception e) {
+                    fileCallback = null;
+                    return false;
+                }
+                return true;
+            }
+        });
+
+        w.setDownloadListener((u, ua, cd, mime, len) -> {
+            try {
+                if (u.startsWith("blob:") || u.startsWith("data:")) {
+                    Pane dpane = paneOf(w);
+                    saveBlob(dpane != null ? dpane : focused, u, cd, mime);
+                    return;
+                }
+                DownloadManager.Request r = new DownloadManager.Request(Uri.parse(u));
+                String cookies = CookieManager.getInstance().getCookie(u);
+                if (cookies != null) r.addRequestHeader("Cookie", cookies);
+                r.addRequestHeader("User-Agent", ua);
+                r.setMimeType(mime);
+                r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                String name = URLUtil.guessFileName(u, cd, mime);
+                r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+                ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+                Toast.makeText(this, "Downloading " + name, Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "Download failed", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        w.setOnTouchListener((v, e) -> {
+            if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                Pane pp = paneOf(w);
+                if (pp != null) setFocused(pp);
+            }
+            return false;
+        });
+        return w;
+    }
+
+    void setPaneWeb(Pane p, WebView w) {
+        WebView old = p.web;
+        if (old == w) return;
+        p.root.removeView(old);
+        if (w.getParent() instanceof android.view.ViewGroup) {
+            ((android.view.ViewGroup) w.getParent()).removeView(w);
+        }
+        p.root.addView(w, new LinearLayout.LayoutParams(-1, 0, 1f));
+        p.web = w;
+        try { w.onResume(); } catch (Exception ignored) { }
+        try { old.onPause(); } catch (Exception ignored) { }
+    }
+
+    void openShortcut(Pane p, String id, String url) {
+        WebView w = live.get(id);
+        if (w == null) {
+            w = newWeb();
+            Bundle st = frozen.remove(id);
+            if (st != null) w.restoreState(st);
+            else w.loadUrl(url);
+            live.put(id, w);
+        }
+        Pane other = paneOf(w);
+        if (other == p) {
+            setFocused(p);
+            return;
+        }
+        WebView mine = p.web;
+        if (other != null) {
+            other.root.removeView(w);
+            p.root.removeView(mine);
+            other.root.addView(mine, new LinearLayout.LayoutParams(-1, 0, 1f));
+            other.web = mine;
+            p.root.addView(w, new LinearLayout.LayoutParams(-1, 0, 1f));
+            p.web = w;
+            String ou = mine.getUrl();
+            if (ou != null) other.url.setText(ou);
+        } else {
+            setPaneWeb(p, w);
+            if (!live.containsValue(mine)) {
+                try { mine.destroy(); } catch (Exception ignored) { }
+            }
+        }
+        String nu = w.getUrl();
+        p.url.setText(nu != null ? nu : url);
+        setFocused(p);
+        applyLayout();
+        trimLive(MAX_LIVE);
+    }
+
+    void trimLive(int max) {
+        java.util.Iterator<java.util.Map.Entry<String, WebView>> it = live.entrySet().iterator();
+        while (live.size() > max && it.hasNext()) {
+            java.util.Map.Entry<String, WebView> en = it.next();
+            WebView t = en.getValue();
+            if (t == paneA.web || t == paneB.web) continue;
+            Bundle st = new Bundle();
+            try { t.saveState(st); } catch (Exception ignored) { }
+            frozen.put(en.getKey(), st);
+            it.remove();
+            try { t.destroy(); } catch (Exception ignored) { }
+        }
+    }
+
+    void recoverWeb(WebView dead) {
+        String last = dead.getUrl();
+        Pane pp = paneOf(dead);
+        String key = null;
+        for (java.util.Map.Entry<String, WebView> en : live.entrySet()) {
+            if (en.getValue() == dead) key = en.getKey();
+        }
+        if (pp == null) {
+            if (key != null) live.remove(key);
+            try { dead.destroy(); } catch (Exception ignored) { }
+            return;
+        }
+        WebView nw = newWeb();
+        if (key != null) live.put(key, nw);
+        setPaneWeb(pp, nw);
+        if (last != null) nw.loadUrl(last);
+        try { dead.destroy(); } catch (Exception ignored) { }
+        toast("Page was freed to save memory, reloading");
     }
 
     View buildBottomBar() {
@@ -282,7 +519,8 @@ public class MainActivity extends Activity {
     }
 
     void addBtn(LinearLayout bar, String t, View.OnClickListener c) {
-        TextView b = label(t, 14);
+        TextView b = label(t, 12);
+        b.setTextColor(SOFT);
         b.setOnClickListener(c);
         tapFx(b);
         bar.addView(b, new LinearLayout.LayoutParams(0, -1, 1f));
@@ -327,7 +565,7 @@ public class MainActivity extends Activity {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeWidth(dp(2));
-            paint.setColor(Color.WHITE);
+            paint.setColor(SOFT);
         }
 
         @Override
@@ -347,13 +585,22 @@ public class MainActivity extends Activity {
                         c.drawLine(cx + sx * dp(7), cy + sy * dp(7), cx + sx * dp(10), cy + sy * dp(10), paint);
                     }
                 } else for (int i = -1; i <= 1; i++) {
-                    c.drawLine(cx - r, cy + i * dp(5), cx + r, cy + i * dp(5), paint);
+                    if (i == 0) {
+                        c.drawCircle(cx, cy, r * 0.7f, paint);
+                        c.drawCircle(cx, cy, r * 0.28f, paint);
+                        for (int k = 0; k < 8; k++) {
+                            double ang = Math.PI * k / 4;
+                            float ca = (float) Math.cos(ang), sa = (float) Math.sin(ang);
+                            c.drawLine(cx + ca * r * 0.7f, cy + sa * r * 0.7f, cx + ca * r * 1.1f, cy + sa * r * 1.1f, paint);
+                        }
+                    }
                 }
             }
         }
     }
 
     static final int GRAY = Color.parseColor("#8A94A6");
+    static final int SOFT = Color.parseColor("#AAB4C3");
     static final int LINE = Color.parseColor("#2B313B");
 
     GradientDrawable round(int fill, int radiusDp, int stroke) {
@@ -436,8 +683,16 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Save shortcut")
                 .setView(pad(name))
-                .setPositiveButton("Save", (d, w) -> addShortcut(name.getText().toString(), url, shot, cookies))
-                .setNegativeButton("Cancel", null)
+                
+  .setPositiveButton("Save", (d, w) -> {
+                    lastShortcutId = null;
+                    addShortcut(name.getText().toString(), url, shot);
+                    if (lastShortcutId != null) {
+                        live.values().removeAll(java.util.Collections.singleton(p.web));
+                        live.put(lastShortcutId, p.web);
+                        trimLive(MAX_LIVE);
+                    }
+                })              .setNegativeButton("Cancel", null)
                 .show();
     }
 
@@ -449,11 +704,18 @@ public class MainActivity extends Activity {
                 JSONObject o = arr.getJSONObject(i);
                 if (o.getString("url").equals(url) && o.optString("name").equals(name.trim())) {
                     new File(shotDir(), o.getString("id") + ".jpg").delete();
+                    String oldId = o.getString("id");
+                    frozen.remove(oldId);
+                    WebView ow = live.remove(oldId);
+                    if (ow != null && ow != paneA.web && ow != paneB.web) {
+                        try { ow.destroy(); } catch (Exception ignored) { }
+                    }
                 } else {
                     out.put(o);
                 }
             }
             String id = String.valueOf(System.currentTimeMillis());
+            lastShortcutId = id;
             JSONObject n = new JSONObject();
             n.put("id", id);
             n.put("name", name.trim().isEmpty() ? url : name.trim());
@@ -481,6 +743,11 @@ public class MainActivity extends Activity {
                 if (!o.getString("id").equals(id)) out.put(o);
             }
             new File(shotDir(), id + ".jpg").delete();
+            frozen.remove(id);
+            WebView lw = live.remove(id);
+            if (lw != null && lw != paneA.web && lw != paneB.web) {
+                try { lw.destroy(); } catch (Exception ignored) { }
+            }
             prefs.edit().putString("shortcuts", out.toString()).apply();
         } catch (Exception ignored) {
         }
@@ -621,8 +888,8 @@ public class MainActivity extends Activity {
         card.setOnClickListener(v -> {
             dlg.dismiss();
             restoreCookies(url, ck);
-            p.web.loadUrl(url);
-            p.url.setText(url);
+            openShortcut(p, id, url);
+            p.url.setText(p.web.getUrl() != null ? p.web.getUrl() : url);
             setFocused(p);
         });
         card.setOnLongClickListener(v -> {
@@ -1011,6 +1278,17 @@ public class MainActivity extends Activity {
         });
     }
 
+    void saveBlob(Pane p, String u, String cd, String mime) {
+        String m = (mime == null || mime.isEmpty()) ? "application/octet-stream" : mime;
+        String name = URLUtil.guessFileName(u, cd, m);
+        String js = "(function(){var n=window.__vwName||" + JSONObject.quote(name) + ";window.__vwName=null;"
+                + "fetch(" + JSONObject.quote(u) + ").then(function(r){return r.blob();}).then(function(b){"
+                + "var fr=new FileReader();fr.onloadend=function(){"
+                + "VwBlob.save(fr.result.split(',')[1],n,b.type||" + JSONObject.quote(m) + ");};"
+                + "fr.readAsDataURL(b);});})();";
+        p.web.evaluateJavascript(js, null);
+    }
+
     void showOnly(Pane p) {
         int newMode = (p == first) ? 1 : 2;
         boolean changed = mode != newMode;
@@ -1065,7 +1343,9 @@ public class MainActivity extends Activity {
     }
 
     void go(Pane p, String text) {
-        p.web.loadUrl(normalize(text));
+        String target = normalize(text);
+        p.web.loadUrl(target);
+        p.url.setText(target);
         p.url.clearFocus();
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         imm.hideSoftInputFromWindow(p.url.getWindowToken(), 0);
@@ -1120,6 +1400,11 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         paneA.web.destroy();
         paneB.web.destroy();
+        for (WebView lw : live.values()) {
+            if (lw != paneA.web && lw != paneB.web) {
+                try { lw.destroy(); } catch (Exception ignored) { }
+            }
+        }
         super.onDestroy();
     }
 }
