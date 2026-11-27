@@ -48,6 +48,9 @@ import android.widget.ImageView;
 import android.widget.ScrollView;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
+import android.widget.Switch;
 
 public class MainActivity extends Activity {
 
@@ -68,6 +71,7 @@ public class MainActivity extends Activity {
     LinearLayout container;
     TextView divider;
     Pane paneA, paneB, first, second, focused;
+    TextView btnA, btnSplit, btnB;
     int mode = 0;            // 0 = split, 1 = first only, 2 = second only
     boolean stacked = true;  // true = one above the other, false = side by side
     float ratio = 0.5f;
@@ -122,6 +126,7 @@ public class MainActivity extends Activity {
 
         setContentView(root);
         paneA.web.post(() -> openLink(getIntent()));
+        applySettings();
         rebuild();
     }
 
@@ -156,17 +161,21 @@ public class MainActivity extends Activity {
             return true;
         });
         bar.addView(p.url, new LinearLayout.LayoutParams(0, -1, 1f));
+        bar.addView(vline(), vlp());
 
         TextView reload = label("\u27F3", 18);
         reload.setOnClickListener(v -> p.web.reload());
+        tapFx(reload);
         bar.addView(reload, new LinearLayout.LayoutParams(dp(40), -1));
         bar.addView(vline(), vlp());
         IconView save = new IconView(this, 0);
         save.setOnClickListener(v -> saveShortcut(p));
+        tapFx(save);
         bar.addView(save, new LinearLayout.LayoutParams(dp(36), -1));
         bar.addView(vline(), vlp());
         IconView menu = new IconView(this, 1);
         menu.setOnClickListener(v -> showShortcuts(p));
+        tapFx(menu);
         bar.addView(menu, new LinearLayout.LayoutParams(dp(36), -1));
         p.root.addView(bar, new LinearLayout.LayoutParams(-1, dp(36)));
 
@@ -262,12 +271,20 @@ public class MainActivity extends Activity {
             prefs.edit().putBoolean("stacked", stacked).apply();
             applyLayout();
         });
+        IconView gear = new IconView(this, 2);
+        gear.setOnClickListener(v -> showSettings());
+        tapFx(gear);
+        bar.addView(gear, new LinearLayout.LayoutParams(0, -1, 1f));
+        btnA = (TextView) bar.getChildAt(0);
+        btnSplit = (TextView) bar.getChildAt(1);
+        btnB = (TextView) bar.getChildAt(2);
         return bar;
     }
 
     void addBtn(LinearLayout bar, String t, View.OnClickListener c) {
         TextView b = label(t, 14);
         b.setOnClickListener(c);
+        tapFx(b);
         bar.addView(b, new LinearLayout.LayoutParams(0, -1, 1f));
     }
 
@@ -321,7 +338,15 @@ public class MainActivity extends Activity {
                 c.drawLine(cx - dp(4), cy, cx + dp(4), cy, paint);
                 c.drawLine(cx, cy - dp(4), cx, cy + dp(4), paint);
             } else {
-                for (int i = -1; i <= 1; i++) {
+                if (type == 2) {
+                    c.drawCircle(cx, cy, dp(4), paint);
+                    for (int k = 0; k < 8; k++) {
+                        double ang = Math.PI / 4 * k;
+                        float sx = (float) Math.cos(ang);
+                        float sy = (float) Math.sin(ang);
+                        c.drawLine(cx + sx * dp(7), cy + sy * dp(7), cx + sx * dp(10), cy + sy * dp(10), paint);
+                    }
+                } else for (int i = -1; i <= 1; i++) {
                     c.drawLine(cx - r, cy + i * dp(5), cx + r, cy + i * dp(5), paint);
                 }
             }
@@ -391,7 +416,7 @@ public class MainActivity extends Activity {
             int tw = 360, th = Math.max(1, hh * tw / ww);
             Bitmap small = Bitmap.createScaledBitmap(full, tw, th, true);
             full.recycle();
-            return th > 200 ? Bitmap.createBitmap(small, 0, 0, tw, 200) : small;
+            return small;
         } catch (Throwable e) {
             return null;
         }
@@ -404,24 +429,25 @@ public class MainActivity extends Activity {
             return;
         }
         final Bitmap shot = snapshot(p.web);
+        final String cookies = CookieManager.getInstance().getCookie(url);
         String t = p.web.getTitle();
         String host = Uri.parse(url).getHost();
         final EditText name = nameInput(t != null && !t.trim().isEmpty() ? t : (host != null ? host : url));
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Save shortcut")
                 .setView(pad(name))
-                .setPositiveButton("Save", (d, w) -> addShortcut(name.getText().toString(), url, shot))
+                .setPositiveButton("Save", (d, w) -> addShortcut(name.getText().toString(), url, shot, cookies))
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
-    void addShortcut(String name, String url, Bitmap shot) {
+    void addShortcut(String name, String url, Bitmap shot, String cookies) {
         try {
             JSONArray arr = loadShortcuts();
             JSONArray out = new JSONArray();
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.getJSONObject(i);
-                if (o.getString("url").equals(url)) {
+                if (o.getString("url").equals(url) && o.optString("name").equals(name.trim())) {
                     new File(shotDir(), o.getString("id") + ".jpg").delete();
                 } else {
                     out.put(o);
@@ -432,6 +458,7 @@ public class MainActivity extends Activity {
             n.put("id", id);
             n.put("name", name.trim().isEmpty() ? url : name.trim());
             n.put("url", url);
+            n.put("cookies", cookies == null ? "" : cookies);
             out.put(n);
             if (shot != null) {
                 FileOutputStream f = new FileOutputStream(new File(shotDir(), id + ".jpg"));
@@ -486,8 +513,8 @@ public class MainActivity extends Activity {
         final Dialog dlg = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setBackground(round(BG, 16, LINE));
-        col.setPadding(dp(10), dp(8), dp(10), dp(10));
+        col.setBackgroundColor(BG);
+        col.setPadding(dp(10), dp(28), dp(10), dp(10));
 
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
@@ -497,6 +524,7 @@ public class MainActivity extends Activity {
         head.addView(title, new LinearLayout.LayoutParams(0, -1, 1f));
         TextView close = label("\u2715", 16);
         close.setOnClickListener(v -> dlg.dismiss());
+        tapFx(close);
         head.addView(close, new LinearLayout.LayoutParams(dp(40), -1));
         col.addView(head, new LinearLayout.LayoutParams(-1, dp(40)));
 
@@ -512,7 +540,7 @@ public class MainActivity extends Activity {
         dlg.show();
         int sw = getResources().getDisplayMetrics().widthPixels;
         int sh = getResources().getDisplayMetrics().heightPixels;
-        dlg.getWindow().setLayout((int) (sw * 0.94f), (int) (sh * 0.75f));
+        dlg.getWindow().setLayout(-1, -1);
     }
 
     void fillShortcuts(final Dialog dlg, final Pane p, final LinearLayout list) {
@@ -529,7 +557,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < arr.length(); i++) {
             try {
                 JSONObject o = arr.getJSONObject(i);
-                if (i % 2 == 0) {
+                if (i % 3 == 0) {
                     row = new LinearLayout(this);
                     row.setOrientation(LinearLayout.HORIZONTAL);
                     list.addView(row, new LinearLayout.LayoutParams(-1, -2));
@@ -540,7 +568,7 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
         }
-        if (row != null && arr.length() % 2 == 1) {
+        for (int k = arr.length() % 3; row != null && k > 0 && k < 3; k++) {
             LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(0, 1, 1f);
             fp.setMargins(dp(4), dp(4), dp(4), dp(4));
             row.addView(new View(this), fp);
@@ -551,11 +579,13 @@ public class MainActivity extends Activity {
         final String id = o.getString("id");
         final String name = o.getString("name");
         final String url = o.getString("url");
+        final String ck = o.optString("cookies", "");
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(round(BAR, 12, LINE));
         card.setClipToOutline(true);
+        tapFx(card);
 
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
@@ -571,6 +601,7 @@ public class MainActivity extends Activity {
             deleteShortcut(id);
             fillShortcuts(dlg, p, list);
         });
+        tapFx(x);
         head.addView(x, new LinearLayout.LayoutParams(dp(30), -1));
         card.addView(head, new LinearLayout.LayoutParams(-1, dp(30)));
 
@@ -579,16 +610,17 @@ public class MainActivity extends Activity {
             ImageView iv = new ImageView(this);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             iv.setImageBitmap(bmp);
-            card.addView(iv, new LinearLayout.LayoutParams(-1, dp(84)));
+            card.addView(iv, new LinearLayout.LayoutParams(-1, dp(160)));
         } else {
             TextView ph = label(name.substring(0, 1).toUpperCase(), 28);
             ph.setTextColor(ACCENT);
             ph.setBackgroundColor(BAR_FOCUS);
-            card.addView(ph, new LinearLayout.LayoutParams(-1, dp(84)));
+            card.addView(ph, new LinearLayout.LayoutParams(-1, dp(160)));
         }
 
         card.setOnClickListener(v -> {
             dlg.dismiss();
+            restoreCookies(url, ck);
             p.web.loadUrl(url);
             p.url.setText(url);
             setFocused(p);
@@ -600,8 +632,392 @@ public class MainActivity extends Activity {
         return card;
     }
 
+    void updateTabs() {
+        boolean aOnly = (mode == 1 && first == paneA) || (mode == 2 && second == paneA);
+        boolean bOnly = (mode == 1 && first == paneB) || (mode == 2 && second == paneB);
+        mark(btnA, aOnly);
+        mark(btnB, bOnly);
+        mark(btnSplit, mode == 0);
+    }
+
+    void mark(TextView b, boolean on) {
+        b.setTextColor(on ? ACCENT : Color.WHITE);
+        if (on) {
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(BAR_FOCUS);
+            g.setCornerRadius(dp(8));
+            g.setStroke(dp(2), ACCENT);
+            b.setBackground(new android.graphics.drawable.InsetDrawable(g, dp(5), dp(5), dp(5), dp(5)));
+        } else {
+            b.setBackground(null);
+        }
+    }
+
+    void restoreCookies(String url, String saved) {
+        if (saved == null || saved.isEmpty()) return;
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            String host = Uri.parse(url).getHost();
+            if (host == null) return;
+            int dots = host.length() - host.replace(".", "").length();
+            String parent = dots >= 2 ? host.substring(host.indexOf('.') + 1) : null;
+            String old = cm.getCookie(url);
+            if (old != null) {
+                for (String c : old.split(";")) {
+                    int e = c.indexOf('=');
+                    if (e <= 0) continue;
+                    String gone = c.substring(0, e).trim() + "=; Max-Age=0; Path=/";
+                    cm.setCookie(url, gone);
+                    cm.setCookie(url, gone + "; Domain=" + host);
+                    if (parent != null) cm.setCookie(url, gone + "; Domain=" + parent);
+                }
+            }
+            for (String c : saved.split(";")) {
+                if (c.indexOf('=') > 0) cm.setCookie(url, c.trim() + "; Path=/");
+            }
+            cm.flush();
+        } catch (Exception ignored) {
+        }
+    }
+
+    static final String DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+    void animateIn(View v, int dir) {
+        int style = prefs.getInt("anim", 1);
+        if (style == 0) return;
+        int sp = prefs.getInt("animSpeed", 1);
+        long d = sp == 0 ? 160 : (sp == 2 ? 420 : 260);
+        float w = getResources().getDisplayMetrics().widthPixels;
+        float h = getResources().getDisplayMetrics().heightPixels;
+        v.animate().cancel();
+        v.setAlpha(1f);
+        v.setTranslationX(0f);
+        v.setTranslationY(0f);
+        v.setScaleX(1f);
+        v.setScaleY(1f);
+        v.setRotationY(0f);
+        v.setCameraDistance(8000f * getResources().getDisplayMetrics().density);
+        android.view.ViewPropertyAnimator a = v.animate().setDuration(d);
+        if (style == 1) {
+            v.setTranslationX(dir * w);
+            a.translationX(0f).setInterpolator(new DecelerateInterpolator(2f));
+        } else if (style == 2) {
+            v.setAlpha(0f);
+            a.alpha(1f).setInterpolator(new DecelerateInterpolator());
+        } else if (style == 3) {
+            v.setScaleX(0.88f);
+            v.setScaleY(0.88f);
+            v.setAlpha(0f);
+            a.scaleX(1f).scaleY(1f).alpha(1f).setInterpolator(new OvershootInterpolator(1.2f));
+        } else if (style == 4) {
+            v.setTranslationY(h * 0.12f);
+            v.setAlpha(0f);
+            a.translationY(0f).alpha(1f).setInterpolator(new DecelerateInterpolator(2f));
+        } else {
+            v.setRotationY(dir * 70f);
+            v.setAlpha(0f);
+            a.rotationY(0f).alpha(1f).setInterpolator(new DecelerateInterpolator(2f));
+        }
+        a.start();
+    }
+
+    void previewAnim() {
+        if (focused != null) animateIn(focused.root, focused == paneA ? -1 : 1);
+    }
+
+    void applySettings() {
+        boolean bars = prefs.getBoolean("bars", true);
+        paneA.root.getChildAt(0).setVisibility(bars ? View.VISIBLE : View.GONE);
+        paneB.root.getChildAt(0).setVisibility(bars ? View.VISIBLE : View.GONE);
+        applyBrowser(paneA, true);
+        applyBrowser(paneB, true);
+        if (prefs.getBoolean("keepOn", false)) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
+    void applyBrowser(Pane p, boolean reload) {
+        WebSettings s = p.web.getSettings();
+        s.setTextZoom(prefs.getInt("textZoom", 100));
+        boolean desk = prefs.getBoolean("desktop", false);
+        Object tag = p.web.getTag();
+        boolean prev = tag instanceof Boolean && (Boolean) tag;
+        if (desk != prev) {
+            s.setUseWideViewPort(desk);
+            s.setLoadWithOverviewMode(true);
+            s.setUserAgentString(desk ? DESKTOP_UA : WebSettings.getDefaultUserAgent(this).replace("; wv", ""));
+            p.web.setTag(desk);
+            if (reload) p.web.reload();
+        }
+    }
+
+    void clearShortcuts() {
+        try {
+            JSONArray arr = loadShortcuts();
+            for (int i = 0; i < arr.length(); i++) {
+                new File(shotDir(), arr.getJSONObject(i).getString("id") + ".jpg").delete();
+            }
+        } catch (Exception ignored) {
+        }
+        prefs.edit().remove("shortcuts").apply();
+        toast("Shortcuts cleared");
+    }
+
+    void closeSheet(final Dialog dlg, View col) {
+        col.animate().translationX(col.getWidth()).setDuration(200).withEndAction(() -> dlg.dismiss()).start();
+    }
+
+    void showSettings() {
+        final Dialog dlg = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        final LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setBackgroundColor(BG);
+        col.setPadding(dp(12), dp(28), dp(12), dp(10));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = label("Settings", 18);
+        title.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        title.setPadding(dp(6), 0, 0, 0);
+        head.addView(title, new LinearLayout.LayoutParams(0, -1, 1f));
+        TextView close = label("\u2715", 16);
+        close.setOnClickListener(v -> closeSheet(dlg, col));
+        tapFx(close);
+        head.addView(close, new LinearLayout.LayoutParams(dp(40), -1));
+        col.addView(head, new LinearLayout.LayoutParams(-1, dp(44)));
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(list, new ScrollView.LayoutParams(-1, -2));
+        col.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+        buildSettings(list);
+
+        dlg.setContentView(col);
+        dlg.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        dlg.getWindow().setGravity(Gravity.END);
+        dlg.show();
+        final int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
+        dlg.getWindow().setLayout(width, -1);
+        col.setTranslationX(width);
+        col.animate().translationX(0f).setDuration(240).setInterpolator(new DecelerateInterpolator(2f)).start();
+    }
+
+    void buildSettings(LinearLayout list) {
+        LinearLayout c = category(list, "TAB ANIMATION");
+        chipRow(c, "Style", "V1 Slide  \u00B7  V2 Fade  \u00B7  V3 Zoom  \u00B7  V4 Rise  \u00B7  V5 Flip",
+                "anim", new String[]{"None", "V1", "V2", "V3", "V4", "V5"}, new int[]{0, 1, 2, 3, 4, 5}, 1,
+                () -> previewAnim());
+        chipRow(c, "Speed", null, "animSpeed", new String[]{"Fast", "Normal", "Slow"}, new int[]{0, 1, 2}, 1,
+                () -> previewAnim());
+
+        c = category(list, "TAP EFFECT");
+        chipRow(c, "Style", "Dim fades the button, Pop shrinks it, Ripple spreads a wave",
+                "tapfx", new String[]{"None", "Dim", "Pop", "Ripple"}, new int[]{0, 1, 2, 3}, 2, null);
+
+        c = category(list, "LAYOUT");
+        switchRow(c, "Side by side", "Put the two panels next to each other", !stacked, (b, on) -> {
+            stacked = !on;
+            prefs.edit().putBoolean("stacked", stacked).apply();
+            applyLayout();
+        });
+        switchRow(c, "Address bars", "Show the address bar on each panel", prefs.getBoolean("bars", true), (b, on) -> {
+            prefs.edit().putBoolean("bars", on).apply();
+            applySettings();
+        });
+        actionRow(c, "Reset split to 50/50", v -> {
+            ratio = 0.5f;
+            prefs.edit().putFloat("ratio", ratio).apply();
+            applyWeights();
+        });
+
+        c = category(list, "BROWSER");
+        switchRow(c, "Desktop site", "Ask websites for the laptop version", prefs.getBoolean("desktop", false), (b, on) -> {
+            prefs.edit().putBoolean("desktop", on).apply();
+            applyBrowser(paneA, true);
+            applyBrowser(paneB, true);
+        });
+        chipRow(c, "Text size", null, "textZoom", new String[]{"S", "M", "L", "XL"}, new int[]{90, 100, 115, 130}, 100,
+                () -> {
+                    applyBrowser(paneA, false);
+                    applyBrowser(paneB, false);
+                });
+
+        c = category(list, "MEMORY");
+        switchRow(c, "Pause hidden panel", "Saves RAM when one panel is full screen", prefs.getBoolean("pauseHidden", true), (b, on) -> {
+            prefs.edit().putBoolean("pauseHidden", on).apply();
+            applyLayout();
+        });
+        actionRow(c, "Clear cache", v -> {
+            paneA.web.clearCache(true);
+            paneB.web.clearCache(true);
+            toast("Cache cleared");
+        });
+
+        c = category(list, "SCREEN");
+        switchRow(c, "Keep screen on", "Stop the screen from turning off", prefs.getBoolean("keepOn", false), (b, on) -> {
+            prefs.edit().putBoolean("keepOn", on).apply();
+            applySettings();
+        });
+
+        c = category(list, "SHORTCUTS");
+        actionRow(c, "Clear all shortcuts", v -> new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Clear all shortcuts?")
+                .setMessage("This removes every saved shortcut and its screenshot.")
+                .setPositiveButton("Clear", (d, w) -> clearShortcuts())
+                .setNegativeButton("Cancel", null)
+                .show());
+
+        c = category(list, "ABOUT");
+        TextView about = label("Viwlight 1.0  \u00B7  two panels, one app", 12);
+        about.setTextColor(GRAY);
+        about.setGravity(Gravity.START);
+        about.setPadding(dp(12), dp(14), dp(12), dp(14));
+        addRow(c, about);
+        list.addView(new View(this), new LinearLayout.LayoutParams(-1, dp(24)));
+    }
+
+    LinearLayout category(LinearLayout list, String title) {
+        TextView h = label(title, 11);
+        h.setTextColor(GRAY);
+        h.setGravity(Gravity.START);
+        h.setPadding(dp(6), dp(16), 0, dp(6));
+        list.addView(h);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(BAR, 12, LINE));
+        list.addView(card, new LinearLayout.LayoutParams(-1, -2));
+        return card;
+    }
+
+    void addRow(LinearLayout card, View row) {
+        if (card.getChildCount() > 0) {
+            View ln = new View(this);
+            ln.setBackgroundColor(LINE);
+            card.addView(ln, new LinearLayout.LayoutParams(-1, dp(1)));
+        }
+        card.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    void style(TextView c, boolean on) {
+        c.setTextColor(on ? ACCENT : Color.WHITE);
+        c.setBackground(round(on ? BAR_FOCUS : BAR, 8, on ? ACCENT : LINE));
+    }
+
+    void chipRow(LinearLayout card, String title, String desc, final String key, String[] names,
+                 final int[] vals, int def, final Runnable after) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(12), dp(10), dp(12), dp(12));
+        TextView t = label(title, 14);
+        t.setGravity(Gravity.START);
+        row.addView(t);
+        if (desc != null) {
+            TextView d = label(desc, 11);
+            d.setGravity(Gravity.START);
+            d.setTextColor(GRAY);
+            row.addView(d);
+        }
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setPadding(0, dp(8), 0, 0);
+        final TextView[] cs = new TextView[names.length];
+        int cur = prefs.getInt(key, def);
+        for (int i = 0; i < names.length; i++) {
+            final int idx = i;
+            TextView chip = label(names[i], 13);
+            chip.setPadding(dp(4), dp(8), dp(4), dp(8));
+            style(chip, vals[i] == cur);
+            chip.setOnClickListener(v -> {
+                prefs.edit().putInt(key, vals[idx]).apply();
+                for (int j = 0; j < cs.length; j++) style(cs[j], j == idx);
+                if (after != null) after.run();
+            });
+            cs[i] = chip;
+            tapFx(chip);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -2, 1f);
+            clp.setMargins(dp(2), 0, dp(2), 0);
+            chips.addView(chip, clp);
+        }
+        row.addView(chips);
+        addRow(card, row);
+    }
+
+    void switchRow(LinearLayout card, String title, String desc, boolean on,
+                   android.widget.CompoundButton.OnCheckedChangeListener l) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(10), dp(8), dp(10));
+        LinearLayout txt = new LinearLayout(this);
+        txt.setOrientation(LinearLayout.VERTICAL);
+        TextView t = label(title, 14);
+        t.setGravity(Gravity.START);
+        txt.addView(t);
+        if (desc != null) {
+            TextView d = label(desc, 11);
+            d.setGravity(Gravity.START);
+            d.setTextColor(GRAY);
+            txt.addView(d);
+        }
+        row.addView(txt, new LinearLayout.LayoutParams(0, -2, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(on);
+        sw.setOnCheckedChangeListener(l);
+        row.setOnClickListener(v -> sw.toggle());
+        tapFx(row);
+        row.addView(sw, new LinearLayout.LayoutParams(-2, -2));
+        addRow(card, row);
+    }
+
+    void actionRow(LinearLayout card, String title, View.OnClickListener c) {
+        TextView t = label(title, 14);
+        t.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        t.setTextColor(ACCENT);
+        t.setPadding(dp(12), dp(14), dp(12), dp(14));
+        t.setOnClickListener(c);
+        tapFx(t);
+        addRow(card, t);
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    void tapFx(View target) {
+        target.setOnTouchListener((view, e) -> {
+            int fx = prefs.getInt("tapfx", 2);
+            int act = e.getAction();
+            if (act == MotionEvent.ACTION_DOWN) {
+                if (fx == 1) {
+                    view.setAlpha(0.55f);
+                } else if (fx == 2) {
+                    view.animate().cancel();
+                    view.animate().scaleX(0.94f).scaleY(0.94f).setDuration(90).start();
+                } else if (fx == 3 && view.getForeground() == null) {
+                    view.setForeground(new android.graphics.drawable.RippleDrawable(
+                            android.content.res.ColorStateList.valueOf(Color.parseColor("#554F8CFF")),
+                            null, new ColorDrawable(Color.WHITE)));
+                }
+                if (fx != 3 && view.getForeground() != null) view.setForeground(null);
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                if (fx == 1 || fx == 2) {
+                    view.setAlpha(1f);
+                    view.animate().cancel();
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(160)
+                            .setInterpolator(new OvershootInterpolator(2f)).start();
+                }
+            }
+            return false;
+        });
+    }
+
     void showOnly(Pane p) {
-        mode = (p == first) ? 1 : 2;
+        int newMode = (p == first) ? 1 : 2;
+        boolean changed = mode != newMode;
+        mode = newMode;
+        final View tv = p.root;
+        final int dir = (p == paneA) ? -1 : 1;
+        if (changed) tv.post(() -> animateIn(tv, dir));
         applyLayout();
         setFocused(p);
     }
@@ -623,8 +1039,9 @@ public class MainActivity extends Activity {
         divider.setText(stacked ? "\u2022 \u2022 \u2022" : "\u22EE");
         applyWeights();
         // the hidden pane is paused to save RAM/CPU, and wakes when shown again
-        if (mode == 2) first.web.onPause(); else first.web.onResume();
-        if (mode == 1) second.web.onPause(); else second.web.onResume();
+        updateTabs();
+        if (mode == 2 && prefs.getBoolean("pauseHidden", true)) first.web.onPause(); else first.web.onResume();
+        if (mode == 1 && prefs.getBoolean("pauseHidden", true)) second.web.onPause(); else second.web.onResume();
     }
 
     void applyWeights() {
