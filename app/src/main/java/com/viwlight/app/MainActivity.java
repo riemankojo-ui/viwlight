@@ -299,7 +299,8 @@ DownloadManager.Request
             return false;
         });
 
-p.root.addView(p.web, new LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        p.root.addView(p.web, new LinearLayout.LayoutParams(-1, 0, 1f));
         p.url.setText(start);
         p.web.loadUrl(normalize(start));
         return p;
@@ -1388,6 +1389,7 @@ p.root.addView(p.web, new LinearLayout.LayoutParams(-1, 0, 1f))
         if (ub != null && ub.startsWith("http")) e.putString("urlB", ub);
         e.apply();
         CookieManager.getInstance().flush();
+        if (fileCallback != null) trimLive(0);
     }
 
     @Override
