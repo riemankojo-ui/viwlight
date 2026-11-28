@@ -1177,7 +1177,7 @@ DownloadManager.Request
         for (int i = 0; i < arr.length(); i++) {
             try {
                 JSONObject o = arr.getJSONObject(i);
-                if (i % 3 == 0) {
+                if (i % 2 == 0) {
                     row = new LinearLayout(this);
                     row.setOrientation(LinearLayout.HORIZONTAL);
                     list.addView(row, new LinearLayout.LayoutParams(-1, -2));
@@ -1188,7 +1188,7 @@ DownloadManager.Request
             } catch (Exception ignored) {
             }
         }
-        for (int k = arr.length() % 3; row != null && k > 0 && k < 3; k++) {
+        for (int k = arr.length() % 2; row != null && k > 0 && k < 2; k++) {
             LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(0, 1, 1f);
             fp.setMargins(dp(4), dp(4), dp(4), dp(4));
             row.addView(new View(this), fp);
