@@ -135,7 +135,7 @@ public class MainActivity extends Activity {
 
         container = new LinearLayout(this);
         root.addView(container, new LinearLayout.LayoutParams(-1, 0, 1f));
-        root.addView(buildBottomBar(), new LinearLayout.LayoutParams(-1, dp(32)));
+        root.addView(buildBottomBar(), new LinearLayout.LayoutParams(-1, dp(46)));
 
         paneA = makePane("A", prefs.getString("urlA", "https://claude.ai"));
         paneB = makePane("B", prefs.getString("urlB", "https://multibundle.vercel.app"));
@@ -204,8 +204,7 @@ public class MainActivity extends Activity {
         bar.addView(p.url, new LinearLayout.LayoutParams(0, -1, 1f));
         bar.addView(vline(), vlp());
 
-        TextView reload = label("\u27F3", 26);
-        reload.setTextColor(SOFT);
+        IconView reload = new IconView(this, 4);
         reload.setOnClickListener(v -> {
             String typed = p.url.getText().toString();
             String cur = p.web.getUrl();
@@ -220,7 +219,7 @@ public class MainActivity extends Activity {
         tapFx(save);
         bar.addView(save, new LinearLayout.LayoutParams(dp(36), -1));
         bar.addView(vline(), vlp());
-        IconView menu = new IconView(this, 1);
+        IconView menu = new IconView(this, 2);
         menu.setOnClickListener(v -> showShortcuts(p));
         tapFx(menu);
         bar.addView(menu, new LinearLayout.LayoutParams(dp(36), -1));
@@ -520,7 +519,7 @@ public class MainActivity extends Activity {
     }
 
     void addBtn(LinearLayout bar, String t, View.OnClickListener c) {
-        TextView b = label(t, 12);
+        TextView b = label(t, 16);
         b.setTextColor(SOFT);
         b.setOnClickListener(c);
         tapFx(b);
@@ -577,7 +576,19 @@ public class MainActivity extends Activity {
                 c.drawLine(cx - dp(4), cy, cx + dp(4), cy, paint);
                 c.drawLine(cx, cy - dp(4), cx, cy + dp(4), paint);
             } else {
-                if (type == 3) {
+                if (type == 4) {
+                    float rr = r * 0.9f;
+                    c.drawArc(new android.graphics.RectF(cx - rr, cy - rr, cx + rr, cy + rr), 40, 280, false, paint);
+                    double th = Math.toRadians(-40);
+                    float px = cx + (float) Math.cos(th) * rr, py = cy + (float) Math.sin(th) * rr;
+                    float tx = (float) -Math.sin(th), ty = (float) Math.cos(th);
+                    for (int s = -1; s <= 1; s += 2) {
+                        double a = Math.toRadians(150) * s;
+                        float rx = (float) (tx * Math.cos(a) - ty * Math.sin(a));
+                        float ry = (float) (tx * Math.sin(a) + ty * Math.cos(a));
+                        c.drawLine(px, py, px + rx * dp(5), py + ry * dp(5), paint);
+                    }
+                } else if (type == 3) {
                     c.drawCircle(cx - dp(2), cy - dp(2), dp(6), paint);
                     c.drawLine(cx + dp(3), cy + dp(3), cx + dp(8), cy + dp(8), paint);
                 } else if (type == 2) {
@@ -887,6 +898,22 @@ public class MainActivity extends Activity {
                 pickWindow(p, q, null);
             }, null));
         }
+        if (!q.isEmpty()) {
+            JSONArray sc = loadShortcuts();
+            for (int i = 0; i < sc.length(); i++) {
+                try {
+                    final JSONObject o = sc.getJSONObject(i);
+                    String nm = o.optString("name");
+                    String ur = o.optString("url");
+                    if (!nm.toLowerCase().contains(low) && !ur.toLowerCase().contains(low)) continue;
+                    addSearchItem(list, searchRow("\u2605", nm, ur, v -> {
+                        dlg.dismiss();
+                        pickWindow(p, o.optString("url"), o.optString("id"));
+                    }, null));
+                } catch (Exception ignored) {
+                }
+            }
+        }
         JSONArray rec = loadRecents();
         boolean any = false;
         for (int i = 0; i < rec.length(); i++) {
@@ -904,27 +931,7 @@ public class MainActivity extends Activity {
                 fillSearch(dlg, p, list, query);
             }));
         }
-        if (!q.isEmpty()) {
-            JSONArray sc = loadShortcuts();
-            boolean first = true;
-            for (int i = 0; i < sc.length(); i++) {
-                try {
-                    final JSONObject o = sc.getJSONObject(i);
-                    String nm = o.optString("name");
-                    String ur = o.optString("url");
-                    if (!nm.toLowerCase().contains(low) && !ur.toLowerCase().contains(low)) continue;
-                    if (first) {
-                        addSearchTitle(list, "Shortcuts");
-                        first = false;
-                    }
-                    addSearchItem(list, searchRow("\u2605", nm, ur, v -> {
-                        dlg.dismiss();
-                        pickWindow(p, o.optString("url"), o.optString("id"));
-                    }, null));
-                } catch (Exception ignored) {
-                }
-            }
-        } else if (!any) {
+        if (q.isEmpty() && !any) {
             TextView e = label("Your searches and links will show here.", 13);
             e.setTextColor(GRAY);
             e.setPadding(dp(8), dp(40), dp(8), dp(40));
@@ -933,7 +940,12 @@ public class MainActivity extends Activity {
     }
 
     void showWebSearch(final Pane p) {
-        final Dialog dlg = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        final Dialog dlg = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar) {
+            @Override
+            public void dismiss() {
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> super.dismiss());
+            }
+        };
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setBackgroundColor(BG);
