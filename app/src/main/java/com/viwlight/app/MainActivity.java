@@ -107,9 +107,9 @@ public class MainActivity extends Activity {
                     os.write(data);
                     os.close();
                 }
-                toast("Saved to Downloads: " + name);
+                showBanner("Downloaded", true);
             } catch (Exception e) {
-                toast("Download failed");
+                showBanner("Download failed", true);
             }
         }
 
@@ -372,7 +372,8 @@ public class MainActivity extends Activity {
             }
         });
 
-        w.setDownloadListener((u, ua, cd, mime, len) -> {
+        w.setDownloadListener((u, ua, cd, mime, len) -> startDownload(w, u, ua, cd, mime));
+        if (false) w.setDownloadListener((u, ua, cd, mime, len) -> {
             try {
                 if (u.startsWith("blob:") || u.startsWith("data:")) {
                     Pane dpane = paneOf(w);
@@ -1175,8 +1176,8 @@ public class MainActivity extends Activity {
         st.setPadding(dp(8), 0, 0, 0);
         sc.addView(st, new LinearLayout.LayoutParams(0, -1, 1f));
         sc.setOnClickListener(v -> {
-            dlg.dismiss();
             showWebSearch(p);
+            dlg.dismiss();
         });
         tapFx(sc);
         LinearLayout.LayoutParams scp = new LinearLayout.LayoutParams(-1, dp(46));
@@ -1275,6 +1276,8 @@ public class MainActivity extends Activity {
 
         card.setOnClickListener(v -> {
             dlg.dismiss();
+            String nowCk = CookieManager.getInstance().getCookie(url);
+            if (ck.length() > 0 && !ck.equals(nowCk == null ? "" : nowCk)) resetShortcut(id);
             restoreCookies(url, ck);
             openShortcut(p, id, url);
             p.url.setText(p.web.getUrl() != null ? p.web.getUrl() : url);
@@ -1306,6 +1309,11 @@ public class MainActivity extends Activity {
         } else {
             b.setBackground(null);
         }
+    }
+
+    void resetShortcut(String id) {
+        frozen.remove(id);
+        live.remove(id);
     }
 
     void restoreCookies(String url, String saved) {
@@ -1744,14 +1752,259 @@ public class MainActivity extends Activity {
 
     void go(Pane p, String text) {
         addRecent(text);
+        quickRecord(normalize(text));
+        hideQuick();
         String target = normalize(text);
-        p.web.loadUrl(target);
+        loadInPane(p, target);
         p.url.setText(target);
         p.url.clearFocus();
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         imm.hideSoftInputFromWindow(p.url.getWindowToken(), 0);
         p.web.requestFocus();
         setFocused(p);
+    }
+
+    void loadInPane(Pane p, String target) {
+        if (live.containsValue(p.web)) {
+            WebView fresh = newWeb();
+            setPaneWeb(p, fresh);
+            fresh.loadUrl(target);
+        } else {
+            p.web.loadUrl(target);
+        }
+    }
+
+    android.widget.PopupWindow quickPop;
+    static final int QUICK_MAX = 7;
+
+    String hostKey(String u) {
+        try {
+            String h = Uri.parse(u).getHost();
+            if (h == null) return "";
+            h = h.toLowerCase();
+            return h.startsWith("www.") ? h.substring(4) : h;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    String originOf(String u) {
+        try {
+            Uri x = Uri.parse(u);
+            if (x.getHost() == null || x.getScheme() == null) return null;
+            return x.getScheme() + "://" + x.getHost();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    boolean isPinned(String o) {
+        String k = hostKey(o);
+        return k.equals("multibundle.vercel.app") || k.equals("claude.ai");
+    }
+
+    JSONArray loadQuick() {
+        try {
+            JSONArray a = new JSONArray(prefs.getString("quick", ""));
+            if (a.length() > 0) return a;
+        } catch (Exception ignored) {
+        }
+        JSONArray d = new JSONArray();
+        d.put("https://multibundle.vercel.app");
+        d.put("https://claude.ai");
+        return d;
+    }
+
+    void quickRecord(String url) {
+        if (url == null || !url.startsWith("http")) return;
+        if (url.contains("google.com/search?")) return;
+        String o = originOf(url);
+        if (o == null) return;
+        String k = hostKey(o);
+        JSONArray old = loadQuick();
+        java.util.ArrayList<String> list = new java.util.ArrayList<>();
+        list.add(o);
+        for (int i = 0; i < old.length(); i++) {
+            String s = old.optString(i);
+            if (!hostKey(s).equals(k)) list.add(s);
+        }
+        String[] pins = {"https://multibundle.vercel.app", "https://claude.ai"};
+        for (String pn : pins) {
+            boolean has = false;
+            for (String s : list) if (hostKey(s).equals(hostKey(pn))) has = true;
+            if (!has) list.add(pn);
+        }
+        while (list.size() > QUICK_MAX) {
+            int idx = -1;
+            for (int i = list.size() - 1; i >= 0; i--) {
+                if (!isPinned(list.get(i))) {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx < 0) break;
+            list.remove(idx);
+        }
+        JSONArray out = new JSONArray();
+        for (String s : list) out.put(s);
+        prefs.edit().putString("quick", out.toString()).apply();
+    }
+
+    void hideQuick() {
+        if (quickPop != null) {
+            try { quickPop.dismiss(); } catch (Exception ignored) { }
+            quickPop = null;
+        }
+    }
+
+    void showQuick(final Pane p) {
+        hideQuick();
+        java.util.HashSet<String> open = new java.util.HashSet<>();
+        Pane[] ps = {paneA, paneB};
+        for (Pane q : ps) {
+            if (q == null || q.web == null) continue;
+            if (q.url.getText().length() == 0) continue;
+            String u = q.web.getUrl();
+            if (u != null) open.add(hostKey(u));
+        }
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(BAR, 0, LINE));
+        card.setPadding(0, 0, 0, 0);
+        JSONArray arr = loadQuick();
+        int shown = 0;
+        for (int i = 0; i < arr.length(); i++) {
+            final String target = arr.optString(i);
+            String k = hostKey(target);
+            if (open.contains(k)) continue;
+            String name = k.equals("multibundle.vercel.app") ? "Multi Bundle  \u00b7  " + k : (k.equals("claude.ai") ? "Claude  \u00b7  " + k : k);
+            TextView t = label(name, 14);
+            t.setTextColor(Color.parseColor("#E6E8EC"));U
+            t.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            t.setPadding(dp(12), 0, dp(12), 0);
+            t.setSingleLine(true);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            t.setOnClickListener(v -> {
+                hideQuick();
+                go(p, target);
+            });
+            tapFx(t);
+            if (shown > 0) {
+                View dv = new View(this);
+                dv.setBackgroundColor(LINE);
+                card.addView(dv, new LinearLayout.LayoutParams(-1, dp(1)));
+            }
+            card.addView(t, new LinearLayout.LayoutParams(-1, dp(46)));
+            shown++;
+        }
+        if (shown == 0) return;
+        int w = Math.max(p.url.getWidth(), dp(240));
+        quickPop = new android.widget.PopupWindow(card, w, -2, false);
+        quickPop.setElevation(dp(8));
+        try {
+            quickPop.showAsDropDown(p.url, 0, dp(4));
+        } catch (Exception ignored) {
+        }
+    }
+
+    TextView dlBanner;
+    Runnable dlHide;
+    boolean dlRegistered;
+    java.util.HashSet<Long> dlIds = new java.util.HashSet<>();
+
+    void showBanner(final String text, final boolean done) {
+        runOnUiThread(() -> {
+            final android.view.ViewGroup decor = (android.view.ViewGroup) getWindow().getDecorView();
+            if (dlBanner != null && dlHide != null) dlBanner.removeCallbacks(dlHide);
+            if (dlBanner == null || dlBanner.getParent() == null) {
+                dlBanner = new TextView(this);
+                dlBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                dlBanner.setTextColor(Color.parseColor("#AEB6C2"));
+                dlBanner.setGravity(Gravity.CENTER);
+                dlBanner.setPadding(dp(18), 0, dp(18), 0);
+                dlBanner.setBackground(round(BAR, 18, LINE));
+                dlBanner.setElevation(dp(3));
+                dlBanner.setCameraDistance(9000f);
+FrameLayout.LayoutParams
+                lp.topMargin = dp(34);
+                decor.addView(dlBanner, lp);
+                dlBanner.setText(text);
+                dlBanner.setTranslationY(-dp(90));
+                dlBanner.setAlpha(0f);
+                dlBanner.animate().translationY(0).alpha(1f).setDuration(260)
+                        .setInterpolator(new DecelerateInterpolator()).start();
+            } else if (!text.contentEquals(dlBanner.getText())) {
+                final TextView b = dlBanner;
+                b.animate().cancel();
+                b.setTranslationY(0);
+                b.setAlpha(1f);
+                b.animate().rotationX(90f).setDuration(130).withEndAction(() -> {
+                    b.setText(text);
+                    b.setRotationX(-90f);
+                    b.animate().rotationX(0f).setDuration(130).start();
+                }).start();
+            }
+            final TextView bn = dlBanner;
+            dlHide = () -> bn.animate().translationY(-dp(90)).alpha(0f).setDuration(240).withEndAction(() -> {
+                decor.removeView(bn);
+                if (dlBanner == bn) dlBanner = null;
+            }).start();
+            bn.postDelayed(dlHide, done ? 3000 : 120000);
+        });
+    }
+
+    void ensureDlReceiver() {
+        if (dlRegistered) return;
+        dlRegistered = true;
+        android.content.BroadcastReceiver rc = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                long id = i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+                if (!dlIds.remove(id)) return;
+                boolean ok = false;
+                try {
+                    android.database.Cursor cur = ((DownloadManager) getSystemService(DOWNLOAD_SERVICE))
+                            .query(new DownloadManager.Query().setFilterById(id));
+                    if (cur != null) {
+                        if (cur.moveToFirst()) {
+                            ok = cur.getInt(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                                    == DownloadManager.STATUS_SUCCESSFUL;
+                        }
+                        cur.close();
+                    }
+                } catch (Exception ignored) {
+                }
+                showBanner(ok ? "Downloaded" : "Download failed", true);
+            }
+        };
+        android.content.IntentFilter f = new android.content.IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(rc, f, Context.RECEIVER_EXPORTED);
+        else registerReceiver(rc, f);
+    }
+
+    void startDownload(WebView w, String u, String ua, String cd, String mime) {
+        try {
+            if (u.startsWith("blob:") || u.startsWith("data:")) {
+                Pane dpane = paneOf(w);
+                showBanner("Downloading", false);
+                saveBlob(dpane != null ? dpane : focused, u, cd, mime);
+                return;
+            }
+            ensureDlReceiver();
+            DownloadManager.Request r = new DownloadManager.Request(Uri.parse(u));
+            String cookies = CookieManager.getInstance().getCookie(u);
+            if (cookies != null) r.addRequestHeader("Cookie", cookies);
+            r.addRequestHeader("User-Agent", ua);
+            r.setMimeType(mime);
+            r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            String name = URLUtil.guessFileName(u, cd, mime);
+            r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+            long id = ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+            dlIds.add(id);
+            showBanner("Downloading", false);
+        } catch (Exception e) {
+            showBanner("Download failed", true);
+        }
     }
 
     String normalize(String t) {
