@@ -693,7 +693,7 @@ public class MainActivity extends Activity {
                 
   .setPositiveButton("Save", (d, w) -> {
                     lastShortcutId = null;
-                    addShortcut(name.getText().toString(), url, shot);
+                    addShortcut(name.getText().toString(), url, shot, cookies);
                     if (lastShortcutId != null) {
                         live.values().removeAll(java.util.Collections.singleton(p.web));
                         live.put(lastShortcutId, p.web);
