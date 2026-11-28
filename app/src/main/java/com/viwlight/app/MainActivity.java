@@ -204,7 +204,7 @@ public class MainActivity extends Activity {
         bar.addView(p.url, new LinearLayout.LayoutParams(0, -1, 1f));
         bar.addView(vline(), vlp());
 
-        TextView reload = label("\u27F3", 18);
+        TextView reload = label("\u27F3", 26);
         reload.setTextColor(SOFT);
         reload.setOnClickListener(v -> {
             String typed = p.url.getText().toString();
@@ -280,7 +280,6 @@ public class MainActivity extends Activity {
         p.web.setDownloadListener((u, ua, cd, mime, len) -> {
             try {
 DownloadManager.Request
-                String cookies = CookieManager.getInstance().getCookie(u);
                 if (cookies != null) r.addRequestHeader("Cookie", cookies);
                 r.addRequestHeader("User-Agent", ua);
                 r.setMimeType(mime);
@@ -530,7 +529,7 @@ DownloadManager.Request
     TextView label(String t, int sp) {
         TextView v = new TextView(this);
         v.setText(t);
-        v.setTextColor(Color.WHITE);
+        v.setTextColor(SOFT);
         v.setGravity(Gravity.CENTER);
         v.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         return v;
@@ -577,8 +576,14 @@ DownloadManager.Request
                 c.drawLine(cx - dp(4), cy, cx + dp(4), cy, paint);
                 c.drawLine(cx, cy - dp(4), cx, cy + dp(4), paint);
             } else {
-                if (type == 2) {
-                    c.drawCircle(cx, cy, dp(4), paint);
+                if (type == 3) {
+                    c.drawCircle(cx - dp(2), cy - dp(2), dp(6), paint);
+                    c.drawLine(cx + dp(3), cy + dp(3), cx + dp(8), cy + dp(8), paint);
+                } else if (type == 2) {
+                    c.drawLine(cx - dp(9), cy - dp(6), cx + dp(9), cy - dp(6), paint);
+                    c.drawLine(cx - dp(9), cy, cx + dp(9), cy, paint);
+                    c.drawLine(cx - dp(9), cy + dp(6), cx + dp(1), cy + dp(6), paint);
+                    if (true) return;
                     for (int k = 0; k < 8; k++) {
                         double ang = Math.PI / 4 * k;
                         float sx = (float) Math.cos(ang);
@@ -601,7 +606,7 @@ DownloadManager.Request
     }
 
     static final int GRAY = Color.parseColor("#8A94A6");
-    static final int SOFT = Color.parseColor("#AAB4C3");
+    static final int SOFT = Color.parseColor("#97A1B0");
     static final int LINE = Color.parseColor("#2B313B");
 
     GradientDrawable round(int fill, int radiusDp, int stroke) {
@@ -777,6 +782,333 @@ DownloadManager.Request
                 .show();
     }
 
+    JSONArray loadRecents() {
+        try {
+            return new JSONArray(prefs.getString("recents", "[]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    void addRecent(String text) {
+        String t = text.trim();
+        if (t.isEmpty() || t.equals("about:blank")) return;
+        JSONArray old = loadRecents();
+        JSONArray out = new JSONArray();
+        out.put(t);
+        for (int i = 0; i < old.length() && out.length() < 40; i++) {
+            String s = old.optString(i);
+            if (!s.equalsIgnoreCase(t)) out.put(s);
+        }
+        prefs.edit().putString("recents", out.toString()).apply();
+    }
+
+    void removeRecent(String text) {
+        JSONArray old = loadRecents();
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < old.length(); i++) {
+            String s = old.optString(i);
+            if (!s.equals(text)) out.put(s);
+        }
+        prefs.edit().putString("recents", out.toString()).apply();
+    }
+
+    View searchRow(String glyph, String text, String sub, View.OnClickListener open, View.OnClickListener remove) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(round(BAR, 14, LINE));
+        row.setPadding(dp(12), 0, dp(4), 0);
+        TextView g = label(glyph, 16);
+        g.setTextColor(GRAY);
+        FrameLayout lead = new FrameLayout(this);
+        lead.addView(g, new FrameLayout.LayoutParams(-1, -1));
+        String host = hostOf(sub != null ? sub : text);
+        if (host != null) {
+            ImageView ic = new ImageView(this);
+            ic.setVisibility(View.GONE);
+            lead.addView(ic, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+            loadFavicon(host, ic, g);
+        }
+        row.addView(lead, new LinearLayout.LayoutParams(dp(28), -1));
+        LinearLayout tx = new LinearLayout(this);
+        tx.setOrientation(LinearLayout.VERTICAL);
+        tx.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t1 = label(text, 14);
+        t1.setTextColor(SOFT);
+        t1.setSingleLine(true);
+        t1.setEllipsize(TextUtils.TruncateAt.END);
+        t1.setGravity(Gravity.START);
+        tx.addView(t1, new LinearLayout.LayoutParams(-1, -2));
+        if (sub != null) {
+            TextView t2 = label(sub, 11);
+            t2.setTextColor(GRAY);
+            t2.setSingleLine(true);
+            t2.setEllipsize(TextUtils.TruncateAt.END);
+            t2.setGravity(Gravity.START);
+            tx.addView(t2, new LinearLayout.LayoutParams(-1, -2));
+        }
+        row.addView(tx, new LinearLayout.LayoutParams(0, -1, 1f));
+        if (remove != null) {
+            TextView x = label("\u2715", 14);
+            x.setTextColor(GRAY);
+            x.setOnClickListener(remove);
+            tapFx(x);
+            row.addView(x, new LinearLayout.LayoutParams(dp(40), -1));
+        }
+        row.setOnClickListener(open);
+        tapFx(row);
+        return row;
+    }
+
+    void addSearchTitle(LinearLayout list, String t) {
+        TextView h = label(t, 12);
+        h.setTextColor(GRAY);
+        h.setGravity(Gravity.START);
+        h.setPadding(dp(8), dp(12), 0, dp(4));
+        list.addView(h, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    void addSearchItem(LinearLayout list, View v) {
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, dp(52));
+        rp.setMargins(dp(4), dp(3), dp(4), dp(3));
+        list.addView(v, rp);
+    }
+
+    void fillSearch(final Dialog dlg, final Pane p, final LinearLayout list, final String query) {
+        list.removeAllViews();
+        final String q = query.trim();
+        String low = q.toLowerCase();
+        if (!q.isEmpty()) {
+            boolean isLink = !q.contains(" ") && (q.contains(".") || q.startsWith("http"));
+            addSearchItem(list, searchRow("\u2192", isLink ? "Open site" : "Search the web for " + q, isLink ? q : null, v -> {
+                dlg.dismiss();
+                pickWindow(p, q, null);
+            }, null));
+        }
+        JSONArray rec = loadRecents();
+        boolean any = false;
+        for (int i = 0; i < rec.length(); i++) {
+            final String s = rec.optString(i);
+            if (!q.isEmpty() && !s.toLowerCase().contains(low)) continue;
+            if (!any) {
+                addSearchTitle(list, q.isEmpty() ? "Recent" : "Matches");
+                any = true;
+            }
+            addSearchItem(list, searchRow("\u21BA", s, null, v -> {
+                dlg.dismiss();
+                pickWindow(p, s, null);
+            }, v -> {
+                removeRecent(s);
+                fillSearch(dlg, p, list, query);
+            }));
+        }
+        if (!q.isEmpty()) {
+            JSONArray sc = loadShortcuts();
+            boolean first = true;
+            for (int i = 0; i < sc.length(); i++) {
+                try {
+                    final JSONObject o = sc.getJSONObject(i);
+                    String nm = o.optString("name");
+                    String ur = o.optString("url");
+                    if (!nm.toLowerCase().contains(low) && !ur.toLowerCase().contains(low)) continue;
+                    if (first) {
+                        addSearchTitle(list, "Shortcuts");
+                        first = false;
+                    }
+                    addSearchItem(list, searchRow("\u2605", nm, ur, v -> {
+                        dlg.dismiss();
+                        pickWindow(p, o.optString("url"), o.optString("id"));
+                    }, null));
+                } catch (Exception ignored) {
+                }
+            }
+        } else if (!any) {
+            TextView e = label("Your searches and links will show here.", 13);
+            e.setTextColor(GRAY);
+            e.setPadding(dp(8), dp(40), dp(8), dp(40));
+            list.addView(e);
+        }
+    }
+
+    void showWebSearch(final Pane p) {
+        final Dialog dlg = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setBackgroundColor(BG);
+        col.setPadding(dp(10), dp(28), dp(10), dp(10));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = label("\u2190", 20);
+        back.setOnClickListener(v -> dlg.dismiss());
+        tapFx(back);
+        top.addView(back, new LinearLayout.LayoutParams(dp(40), -1));
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("Search or type link");
+        input.setHintTextColor(GRAY);
+        input.setTextColor(SOFT);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        input.setBackground(round(BAR, 24, LINE));
+        input.setPadding(dp(16), 0, dp(16), 0);
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        input.setImeOptions(EditorInfo.IME_ACTION_GO);
+        top.addView(input, new LinearLayout.LayoutParams(0, -1, 1f));
+        col.addView(top, new LinearLayout.LayoutParams(-1, dp(46)));
+
+        ScrollView sv = new ScrollView(this);
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(list, new ScrollView.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams svp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        svp.topMargin = dp(8);
+        col.addView(sv, svp);
+        fillSearch(dlg, p, list, "");
+
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+                fillSearch(dlg, p, list, s.toString());
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable e) {
+            }
+        });
+        input.setOnEditorActionListener((v, actionId, ev) -> {
+            String t = input.getText().toString().trim();
+            if (!t.isEmpty()) {
+                dlg.dismiss();
+                pickWindow(p, t, null);
+            }
+            return true;
+        });
+
+        dlg.setContentView(col);
+        dlg.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        dlg.show();
+        dlg.getWindow().setLayout(-1, -1);
+        input.requestFocus();
+    }
+
+    void openInPane(Pane target, String text, String id) {
+        if (id != null) openShortcut(target, id, text);
+        else go(target, text);
+        if (mode != 0) showOnly(target);
+    }
+
+    void pickWindow(final Pane def, final String text, final String id) {
+        final Dialog d = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(BG, 22, LINE));
+        card.setPadding(dp(18), dp(16), dp(18), dp(18));
+
+        TextView ttl = label("Open in", 16);
+        ttl.setGravity(Gravity.START);
+        card.addView(ttl, new LinearLayout.LayoutParams(-1, -2));
+        TextView sub = label(text, 12);
+        sub.setTextColor(GRAY);
+        sub.setGravity(Gravity.START);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
+        sp.setMargins(0, dp(2), 0, dp(14));
+        card.addView(sub, sp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final Pane[] targets = {paneA, paneB};
+        String[] names = {"A", "B"};
+        for (int i = 0; i < 2; i++) {
+            final Pane tp = targets[i];
+            TextView chip = label(names[i], 18);
+            chip.setPadding(0, dp(14), 0, dp(14));
+            style(chip, tp == def);
+            chip.setOnClickListener(v -> {
+                d.dismiss();
+                openInPane(tp, text, id);
+            });
+            tapFx(chip);
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1f);
+            cp.setMargins(dp(4), 0, dp(4), 0);
+            row.addView(chip, cp);
+        }
+        card.addView(row, new LinearLayout.LayoutParams(-1, -2));
+
+        d.setContentView(card);
+        d.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        d.show();
+        d.getWindow().setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.82f), -2);
+    }
+
+    java.util.HashMap<String, Bitmap> iconCache = new java.util.HashMap<>();
+
+    String hostOf(String s) {
+        if (s == null) return null;
+        String t = s.trim();
+        if (t.isEmpty() || t.contains(" ")) return null;
+        if (!t.startsWith("http://") && !t.startsWith("https://")) {
+            if (!t.contains(".")) return null;
+            t = "https://" + t;
+        }
+        try {
+            String h = Uri.parse(t).getHost();
+            return (h == null || !h.contains(".")) ? null : h;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    void loadFavicon(final String host, final ImageView ic, final TextView glyph) {
+        Bitmap mem = iconCache.get(host);
+        if (mem != null) {
+            ic.setImageBitmap(mem);
+            ic.setVisibility(View.VISIBLE);
+            glyph.setVisibility(View.GONE);
+            return;
+        }
+        final File f = new File(getCacheDir(), "ico_" + host.replaceAll("[^a-zA-Z0-9.]", "_") + ".png");
+        new Thread(() -> {
+            Bitmap bmp = null;
+            try {
+                if (f.exists()) {
+                    bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+                } else {
+                    java.net.HttpURLConnection con = (java.net.HttpURLConnection) new java.net.URL(
+                            "https://www.google.com/s2/favicons?sz=64&domain=" + host).openConnection();
+                    con.setConnectTimeout(4000);
+                    con.setReadTimeout(4000);
+                    java.io.InputStream in = con.getInputStream();
+                    bmp = BitmapFactory.decodeStream(in);
+                    in.close();
+                    if (bmp != null) {
+                        FileOutputStream out = new FileOutputStream(f);
+                        bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
+                        out.close();
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            final Bitmap res = bmp;
+            if (res != null) {
+                runOnUiThread(() -> {
+                    iconCache.put(host, res);
+                    ic.setImageBitmap(res);
+                    ic.setVisibility(View.VISIBLE);
+                    glyph.setVisibility(View.GONE);
+                });
+            }
+        }).start();
+    }
+
     void showShortcuts(final Pane p) {
         final Dialog dlg = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
         LinearLayout col = new LinearLayout(this);
@@ -795,6 +1127,26 @@ DownloadManager.Request
         tapFx(close);
         head.addView(close, new LinearLayout.LayoutParams(dp(40), -1));
         col.addView(head, new LinearLayout.LayoutParams(-1, dp(40)));
+
+        LinearLayout sc = new LinearLayout(this);
+        sc.setOrientation(LinearLayout.HORIZONTAL);
+        sc.setGravity(Gravity.CENTER_VERTICAL);
+        sc.setBackground(round(BAR, 22, LINE));
+        sc.setPadding(dp(14), 0, dp(14), 0);
+        sc.addView(new IconView(this, 3), new LinearLayout.LayoutParams(dp(28), dp(28)));
+        TextView st = label("Web search", 14);
+        st.setTextColor(SOFT);
+        st.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        st.setPadding(dp(8), 0, 0, 0);
+        sc.addView(st, new LinearLayout.LayoutParams(0, -1, 1f));
+        sc.setOnClickListener(v -> {
+            dlg.dismiss();
+            showWebSearch(p);
+        });
+        tapFx(sc);
+        LinearLayout.LayoutParams scp = new LinearLayout.LayoutParams(-1, dp(46));
+        scp.setMargins(dp(4), dp(8), dp(4), dp(8));
+        col.addView(sc, scp);
 
         ScrollView sv = new ScrollView(this);
         LinearLayout list = new LinearLayout(this);
@@ -909,7 +1261,7 @@ DownloadManager.Request
     }
 
     void mark(TextView b, boolean on) {
-        b.setTextColor(on ? ACCENT : Color.WHITE);
+        b.setTextColor(on ? ACCENT : SOFT);
         if (on) {
             GradientDrawable g = new GradientDrawable();
             g.setColor(BAR_FOCUS);
@@ -1062,6 +1414,7 @@ DownloadManager.Request
         sv.addView(list, new ScrollView.LayoutParams(-1, -2));
         col.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
         buildSettings(list);
+        softenTexts(col);
 
         dlg.setContentView(col);
         dlg.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -1169,8 +1522,19 @@ DownloadManager.Request
         card.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 
+    void softenTexts(View v) {
+        if (v instanceof TextView && !(v instanceof EditText)
+                && ((TextView) v).getCurrentTextColor() == Color.WHITE) {
+            ((TextView) v).setTextColor(SOFT);
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) softenTexts(g.getChildAt(i));
+        }
+    }
+
     void style(TextView c, boolean on) {
-        c.setTextColor(on ? ACCENT : Color.WHITE);
+        c.setTextColor(on ? ACCENT : SOFT);
         c.setBackground(round(on ? BAR_FOCUS : BAR, 8, on ? ACCENT : LINE));
     }
 
@@ -1344,6 +1708,7 @@ DownloadManager.Request
     }
 
     void go(Pane p, String text) {
+        addRecent(text);
         String target = normalize(text);
         p.web.loadUrl(target);
         p.url.setText(target);
