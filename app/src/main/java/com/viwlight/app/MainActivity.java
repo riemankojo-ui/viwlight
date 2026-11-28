@@ -279,7 +279,8 @@ public class MainActivity extends Activity {
 
         p.web.setDownloadListener((u, ua, cd, mime, len) -> {
             try {
-DownloadManager.Request
+                DownloadManager.Request r = new DownloadManager.Request(Uri.parse(u));
+                String cookies = CookieManager.getInstance().getCookie(u);
                 if (cookies != null) r.addRequestHeader("Cookie", cookies);
                 r.addRequestHeader("User-Agent", ua);
                 r.setMimeType(mime);
