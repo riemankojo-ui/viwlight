@@ -347,6 +347,7 @@ public class MainActivity extends Activity {
                 Pane pp = paneOf(v);
                 if (pp != null && !pp.url.hasFocus()) pp.url.setText(u);
                 v.evaluateJavascript(HOOK_JS, null);
+                if (heldClose != null) heldClose.run();
             }
 
             @Override
@@ -486,6 +487,9 @@ public class MainActivity extends Activity {
         try { dead.destroy(); } catch (Exception ignored) { }
         toast("Page was freed to save memory, reloading");
     }
+
+    boolean holdSearch = false;
+    Runnable heldClose = null;
 
     View buildBottomBar() {
         LinearLayout bar = new LinearLayout(this);
@@ -943,7 +947,21 @@ public class MainActivity extends Activity {
         final Dialog dlg = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar) {
             @Override
             public void dismiss() {
-                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> super.dismiss());
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                    if (holdSearch) {
+                        holdSearch = false;
+                        final boolean[] done = {false};
+                        heldClose = () -> {
+                            if (done[0]) return;
+                            done[0] = true;
+                            heldClose = null;
+                            super.dismiss();
+                        };
+                        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(heldClose, 1500);
+                    } else {
+                        super.dismiss();
+                    }
+                });
             }
         };
         LinearLayout col = new LinearLayout(this);
@@ -1018,6 +1036,10 @@ public class MainActivity extends Activity {
     }
 
     void pickWindow(final Pane def, final String text, final String id) {
+        if (true) {
+            openInPane(def, text, id);
+            return;
+        }
         final Dialog d = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
