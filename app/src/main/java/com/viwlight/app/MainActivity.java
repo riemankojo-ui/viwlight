@@ -197,6 +197,15 @@ public class MainActivity extends Activity {
         p.url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         p.url.setImeOptions(EditorInfo.IME_ACTION_GO);
         p.url.setSelectAllOnFocus(true);
+        p.url.setOnFocusChangeListener((v, has) -> {
+            if (has) {
+                setFocused(p);
+                showQuick(p);
+            } else {
+                hideQuick();
+            }
+        });
+        p.url.setOnClickListener(v -> showQuick(p));
         p.url.setOnEditorActionListener((v, actionId, ev) -> {
             go(p, p.url.getText().toString());
             return true;
@@ -1038,6 +1047,7 @@ public class MainActivity extends Activity {
 
     void pickWindow(final Pane def, final String text, final String id) {
         if (true) {
+            holdSearch = true;
             openInPane(def, text, id);
             return;
         }
