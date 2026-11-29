@@ -1879,7 +1879,7 @@ public class MainActivity extends Activity {
             if (open.contains(k)) continue;
             String name = k.equals("multibundle.vercel.app") ? "Multi Bundle  \u00b7  " + k : (k.equals("claude.ai") ? "Claude  \u00b7  " + k : k);
             TextView t = label(name, 14);
-            t.setTextColor(Color.parseColor("#E6E8EC"));U
+            t.setTextColor(Color.parseColor("#E6E8EC"));
             t.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             t.setPadding(dp(12), 0, dp(12), 0);
             t.setSingleLine(true);
@@ -1926,6 +1926,7 @@ public class MainActivity extends Activity {
                 dlBanner.setElevation(dp(3));
                 dlBanner.setCameraDistance(9000f);
 FrameLayout.LayoutParams
+                lp = new FrameLayout.LayoutParams(-2, dp(30), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
                 lp.topMargin = dp(34);
                 decor.addView(dlBanner, lp);
                 dlBanner.setText(text);
