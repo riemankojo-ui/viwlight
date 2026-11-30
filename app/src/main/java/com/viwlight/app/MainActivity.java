@@ -402,7 +402,18 @@ public class MainActivity extends Activity {
 
     @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
     WebView newWeb() {
+        return newWeb(null);
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
+    WebView newWeb(String profile) {
         final WebView w = new WebView(this);
+        if (profile != null && profilesOk()) {
+            try {
+                androidx.webkit.WebViewCompat.setProfile(w, profile);
+            } catch (Throwable ignored) {
+            }
+        }
         WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -533,7 +544,7 @@ public class MainActivity extends Activity {
     void openShortcut(Pane p, String id, String url) {
         WebView w = live.get(id);
         if (w == null) {
-            w = newWeb();
+            w = newWeb(profileForId(id));
             Bundle st = frozen.remove(id);
             if (st != null) w.restoreState(st);
             else w.loadUrl(url);
@@ -595,7 +606,7 @@ public class MainActivity extends Activity {
             try { dead.destroy(); } catch (Exception ignored) { }
             return;
         }
-        WebView nw = newWeb();
+        WebView nw = newWeb(key != null ? profileForId(key) : null);
         if (key != null) live.put(key, nw);
         setPaneWeb(pp, nw);
         if (last != null) nw.loadUrl(last);
@@ -836,6 +847,20 @@ public class MainActivity extends Activity {
                     lastShortcutId = null;
                     addShortcut(name.getText().toString(), url, shot, cookies);
                     if (lastShortcutId != null) {
+                        String prof = profileForId(lastShortcutId);
+                        if (prof != null) {
+                            WebView old = p.web;
+                            copyCookiesToProfile(prof, url, cookies);
+                            WebView nw = newWeb(prof);
+                            live.put(lastShortcutId, nw);
+                            setPaneWeb(p, nw);
+                            nw.loadUrl(url);
+                            if (!live.containsValue(old)) {
+                                try { old.destroy(); } catch (Exception ignored) { }
+                            }
+                            trimLive(MAX_LIVE);
+                            return;
+                        }
                         live.values().removeAll(java.util.Collections.singleton(p.web));
                         live.put(lastShortcutId, p.web);
                         trimLive(MAX_LIVE);
@@ -869,6 +894,7 @@ public class MainActivity extends Activity {
             n.put("name", name.trim().isEmpty() ? url : name.trim());
             n.put("url", url);
             n.put("cookies", cookies == null ? "" : cookies);
+            if (profilesOk()) n.put("profile", "sc_" + id);
             out.put(n);
             if (shot != null) {
                 FileOutputStream f = new FileOutputStream(new File(shotDir(), id + ".jpg"));
@@ -1362,6 +1388,7 @@ public class MainActivity extends Activity {
         final String name = o.getString("name");
         final String url = o.getString("url");
         final String ck = o.optString("cookies", "");
+        final boolean own = o.optString("profile", "").length() > 0;
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -1403,8 +1430,8 @@ public class MainActivity extends Activity {
         card.setOnClickListener(v -> {
             dlg.dismiss();
             String nowCk = CookieManager.getInstance().getCookie(url);
-            if (ck.length() > 0 && !ck.equals(nowCk == null ? "" : nowCk)) resetShortcut(id);
-            restoreCookies(url, ck);
+            if (!own && ck.length() > 0 && !ck.equals(nowCk == null ? "" : nowCk)) resetShortcut(id);
+            if (!own) restoreCookies(url, ck);
             openShortcut(p, id, url);
             p.url.setText(p.web.getUrl() != null ? p.web.getUrl() : url);
             setFocused(p);
@@ -1434,6 +1461,41 @@ public class MainActivity extends Activity {
             b.setBackground(new android.graphics.drawable.InsetDrawable(g, dp(5), dp(5), dp(5), dp(5)));
         } else {
             b.setBackground(null);
+        }
+    }
+
+    boolean profilesOk() {
+        try {
+            return androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    String profileForId(String id) {
+        try {
+            JSONArray arr = loadShortcuts();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                if (o.getString("id").equals(id)) {
+                    String pf = o.optString("profile", "");
+                    return pf.isEmpty() ? null : pf;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    void copyCookiesToProfile(String profile, String url, String cookies) {
+        if (cookies == null || cookies.isEmpty()) return;
+        try {
+            CookieManager pc = androidx.webkit.ProfileStore.getInstance().getOrCreateProfile(profile).getCookieManager();
+            for (String c : cookies.split(";")) {
+                if (c.indexOf('=') > 0) pc.setCookie(url, c.trim() + "; Path=/");
+            }
+            pc.flush();
+        } catch (Throwable ignored) {
         }
     }
 
