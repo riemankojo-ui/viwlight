@@ -14,7 +14,7 @@ android {
         applicationId "com.viwlight.app"
         minSdk 24
         targetSdk 34
-        versionCode (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+        versionCode = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
         versionName "1.0"
     }
 
