@@ -21,11 +21,6 @@ jobs:
           gradle-version: '8.5'
 
       - name: Use fixed signing key
-        run: |
-          mkdir -p ~/.android
-          echo "$KS" | base64 -d > ~/.android/debug.keystore
-
-      - name: Use fixed signing key
         env:
           KS: ${{ secrets.DEBUG_KEYSTORE_B64 }}
         run: |

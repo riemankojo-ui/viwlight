@@ -59,6 +59,7 @@ public class MainActivity extends Activity {
     static final int BAR_FOCUS = Color.parseColor("#26324A");
     static final int ACCENT = Color.parseColor("#4F8CFF");
     static final int REQ_FILE = 77;
+    static final int MAX_LIVE = 3;
 
     class Pane {
         String key;
@@ -458,11 +459,8 @@ public class MainActivity extends Activity {
                 if (pp != null && !pp.url.hasFocus()) pp.url.setText(u);
                 v.evaluateJavascript(HOOK_JS, null);
                 Pane pf = paneOf(v);
-                if (pf != null) pf.load.finish();                v.evaluateJavascript(HOOK_JS, null);
-                Pane pf = paneOf(v);
                 if (pf != null) pf.load.finish();
                 if (heldClose != null) heldClose.run();
-                v.setTag(R.id.content, null);
                 v.getSettings().setBlockNetworkImage(false);
             }
 
