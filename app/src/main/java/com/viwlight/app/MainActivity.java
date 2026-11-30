@@ -65,6 +65,75 @@ public class MainActivity extends Activity {
         LinearLayout root;
         EditText url;
         WebView web;
+        IconView desk;
+        LoadBar load;
+    }
+
+    class LoadBar extends View {
+        final Paint pt = new Paint();
+        float shown = 0f, target = 0f;
+        boolean on = false, finishing = false;
+
+        LoadBar(android.content.Context c) {
+            super(c);
+            pt.setColor(ACCENT);
+        }
+
+        void start() {
+            if (on && !finishing) return;
+            on = true;
+            finishing = false;
+            shown = 0f;
+            target = 0.05f;
+            invalidate();
+        }
+
+        void setTo(int pr) {
+            if (pr >= 100) { finish(); return; }
+            if (finishing) return;
+            on = true;
+            target = Math.max(target, pr / 100f);
+            invalidate();
+        }
+
+        void finish() {
+            if (!on) return;
+            finishing = true;
+            target = 1f;
+            invalidate();
+        }
+
+        void reset(int pr) {
+            finishing = false;
+            if (pr >= 100) {
+                on = false;
+                shown = 0f;
+                target = 0f;
+            } else {
+                on = true;
+                target = pr / 100f;
+                shown = Math.min(shown, target);
+            }
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            if (!on) return;
+            shown += (target - shown) * 0.25f;
+            c.drawRect(0, 0, getWidth() * shown, getHeight(), pt);
+            if (finishing && shown >= 0.99f) {
+                postDelayed(() -> {
+                    on = false;
+                    finishing = false;
+                    shown = 0f;
+                    target = 0f;
+                    invalidate();
+                }, 150);
+            } else if (Math.abs(target - shown) > 0.002f) {
+                postInvalidateOnAnimation();
+            }
+        }
     }
 
     SharedPreferences prefs;
@@ -76,7 +145,6 @@ public class MainActivity extends Activity {
     boolean stacked = true;  // true = one above the other, false = side by side
     float ratio = 0.5f;
     ValueCallback<Uri[]> fileCallback;
-    static final int MAX_LIVE = 4;
     java.util.LinkedHashMap<String, WebView> live = new java.util.LinkedHashMap<>(16, 0.75f, true);
     java.util.HashMap<String, Bundle> frozen = new java.util.HashMap<>();
     String lastShortcutId;
@@ -223,17 +291,24 @@ public class MainActivity extends Activity {
         tapFx(reload);
         bar.addView(reload, new LinearLayout.LayoutParams(dp(40), -1));
         bar.addView(vline(), vlp());
+        p.desk = new IconView(this, prefs.getBoolean("desktop", false) ? 7 : 6);
+        p.desk.setOnClickListener(v -> toggleDesktop());
+        tapFx(p.desk);
+        bar.addView(p.desk, new LinearLayout.LayoutParams(dp(36), -1));
+        bar.addView(vline(), vlp());
         IconView save = new IconView(this, 0);
         save.setOnClickListener(v -> saveShortcut(p));
         tapFx(save);
         bar.addView(save, new LinearLayout.LayoutParams(dp(36), -1));
         bar.addView(vline(), vlp());
-        IconView menu = new IconView(this, 2);
+        IconView menu = new IconView(this, 5);
         menu.setOnClickListener(v -> showShortcuts(p));
         tapFx(menu);
         bar.addView(menu, new LinearLayout.LayoutParams(dp(36), -1));
         p.root.addView(bar, new LinearLayout.LayoutParams(-1, dp(36)));
 
+        p.load = new LoadBar(this);
+        p.root.addView(p.load, new LinearLayout.LayoutParams(-1, dp(2)));
         p.web = newWeb();
         if (false) {
         p.web = new WebView(this);
@@ -314,6 +389,11 @@ public class MainActivity extends Activity {
         return p;
     }
 
+    void syncLoad(Pane p) {
+        if (p == null || p.load == null || p.web == null) return;
+        p.load.reset(p.web.getProgress());
+    }
+
     Pane paneOf(WebView v) {
         if (paneA != null && paneA.web == v) return paneA;
         if (paneB != null && paneB.web == v) return paneB;
@@ -329,6 +409,13 @@ public class MainActivity extends Activity {
         s.setLoadWithOverviewMode(true);
         s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
         w.addJavascriptInterface(new BlobSaver(), "VwBlob");
+        s.setUserAgentString(s.getUserAgentString().replace(" Version/4.0", ""));
+        if (prefs.getBoolean("desktop", false)) {
+            s.setUserAgentString(DESKTOP_UA);
+            s.setUseWideViewPort(true);
+            s.setLoadWithOverviewMode(true);
+            w.setTag(true);
+        }
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(w, true);
@@ -347,6 +434,9 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView v, String u, Bitmap f) {
+                Pane ps = paneOf(v);
+                if (ps != null) ps.load.start();
+                v.getSettings().setBlockNetworkImage(true);
                 Pane pp = paneOf(v);
                 if (pp != null && !pp.url.hasFocus()) pp.url.setText(u);
             }
@@ -356,7 +446,13 @@ public class MainActivity extends Activity {
                 Pane pp = paneOf(v);
                 if (pp != null && !pp.url.hasFocus()) pp.url.setText(u);
                 v.evaluateJavascript(HOOK_JS, null);
+                Pane pf = paneOf(v);
+                if (pf != null) pf.load.finish();                v.evaluateJavascript(HOOK_JS, null);
+                Pane pf = paneOf(v);
+                if (pf != null) pf.load.finish();
                 if (heldClose != null) heldClose.run();
+                v.setTag(R.id.content, null);
+                v.getSettings().setBlockNetworkImage(false);
             }
 
             @Override
@@ -367,6 +463,12 @@ public class MainActivity extends Activity {
         });
 
         w.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView v, int pr) {
+                Pane pg = paneOf(v);
+                if (pg != null) pg.load.setTo(pr);
+                if (pr >= 60) v.getSettings().setBlockNetworkImage(false);
+            }
             @Override
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
@@ -424,6 +526,7 @@ public class MainActivity extends Activity {
         p.root.addView(w, new LinearLayout.LayoutParams(-1, 0, 1f));
         p.web = w;
         try { w.onResume(); } catch (Exception ignored) { }
+        syncLoad(p);
         try { old.onPause(); } catch (Exception ignored) { }
     }
 
@@ -462,6 +565,8 @@ public class MainActivity extends Activity {
         setFocused(p);
         applyLayout();
         trimLive(MAX_LIVE);
+        syncLoad(paneA);
+        syncLoad(paneB);
     }
 
     void trimLive(int max) {
@@ -570,7 +675,7 @@ public class MainActivity extends Activity {
     }
 
     class IconView extends View {
-        final int type;
+        int type;
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         IconView(Context c, int type) {
@@ -602,6 +707,17 @@ public class MainActivity extends Activity {
                         float ry = (float) (tx * Math.sin(a) + ty * Math.cos(a));
                         c.drawLine(px, py, px + rx * dp(5), py + ry * dp(5), paint);
                     }
+                } else if (type == 5) {
+                    c.drawLine(cx - dp(9), cy - dp(6), cx + dp(9), cy - dp(6), paint);
+                    c.drawLine(cx - dp(9), cy, cx + dp(9), cy, paint);
+                    c.drawLine(cx - dp(9), cy + dp(6), cx + dp(9), cy + dp(6), paint);
+                } else if (type == 6) {
+                    c.drawRoundRect(cx - dp(9), cy - dp(7), cx + dp(9), cy + dp(3), dp(2), dp(2), paint);
+                    c.drawLine(cx, cy + dp(3), cx, cy + dp(7), paint);
+                    c.drawLine(cx - dp(4), cy + dp(7), cx + dp(4), cy + dp(7), paint);
+                } else if (type == 7) {
+                    c.drawRoundRect(cx - dp(5), cy - dp(9), cx + dp(5), cy + dp(9), dp(3), dp(3), paint);
+                    c.drawLine(cx - dp(2), cy + dp(6), cx + dp(2), cy + dp(6), paint);
                 } else if (type == 3) {
                     c.drawCircle(cx - dp(2), cy - dp(2), dp(6), paint);
                     c.drawLine(cx + dp(3), cy + dp(3), cx + dp(8), cy + dp(8), paint);
@@ -1411,6 +1527,25 @@ public class MainActivity extends Activity {
         }
     }
 
+    void toggleDesktop() {
+        prefs.edit().putBoolean("desktop", !prefs.getBoolean("desktop", false)).apply();
+        applyBrowser(paneA, true);
+        applyBrowser(paneB, true);
+        syncDeskIcons();
+    }
+
+    void syncDeskIcons() {
+        int t = prefs.getBoolean("desktop", false) ? 7 : 6;
+        if (paneA != null && paneA.desk != null) {
+            paneA.desk.type = t;
+            paneA.desk.invalidate();
+        }
+        if (paneB != null && paneB.desk != null) {
+            paneB.desk.type = t;
+            paneB.desk.invalidate();
+        }
+    }
+
     void applyBrowser(Pane p, boolean reload) {
         WebSettings s = p.web.getSettings();
         s.setTextZoom(prefs.getInt("textZoom", 100));
@@ -1420,7 +1555,7 @@ public class MainActivity extends Activity {
         if (desk != prev) {
             s.setUseWideViewPort(desk);
             s.setLoadWithOverviewMode(true);
-            s.setUserAgentString(desk ? DESKTOP_UA : WebSettings.getDefaultUserAgent(this).replace("; wv", ""));
+            s.setUserAgentString(desk ? DESKTOP_UA : WebSettings.getDefaultUserAgent(this).replace("; wv", "").replace(" Version/4.0", ""));
             p.web.setTag(desk);
             if (reload) p.web.reload();
         }
@@ -1510,6 +1645,7 @@ public class MainActivity extends Activity {
         c = category(list, "BROWSER");
         switchRow(c, "Desktop site", "Ask websites for the laptop version", prefs.getBoolean("desktop", false), (b, on) -> {
             prefs.edit().putBoolean("desktop", on).apply();
+            syncDeskIcons();
             applyBrowser(paneA, true);
             applyBrowser(paneB, true);
         });
