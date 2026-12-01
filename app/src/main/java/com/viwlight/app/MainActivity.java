@@ -22,6 +22,7 @@ import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -59,7 +60,7 @@ public class MainActivity extends Activity {
     static final int BAR_FOCUS = Color.parseColor("#26324A");
     static final int ACCENT = Color.parseColor("#4F8CFF");
     static final int REQ_FILE = 77;
-    static final int MAX_LIVE = 3;
+    static final int MAX_LIVE = 4;
 
     class Pane {
         String key;
@@ -73,7 +74,7 @@ public class MainActivity extends Activity {
     class LoadBar extends View {
         final Paint pt = new Paint();
         float shown = 0f, target = 0f;
-        boolean on = false, finishing = false;
+        boolean on = false, finishing = false; Runnable pendingFinish;
 
         LoadBar(android.content.Context c) {
             super(c);
@@ -81,6 +82,7 @@ public class MainActivity extends Activity {
         }
 
         void start() {
+            if (pendingFinish != null) { removeCallbacks(pendingFinish); pendingFinish = null; }
             if (on && !finishing) return;
             on = true;
             finishing = false;
@@ -98,6 +100,12 @@ public class MainActivity extends Activity {
         }
 
         void finish() {
+            if (pendingFinish != null) return;
+            pendingFinish = () -> { pendingFinish = null; doFinish(); };
+            postDelayed(pendingFinish, 300);
+        }
+
+        void doFinish() {
             if (!on) return;
             finishing = true;
             target = 1f;
@@ -149,6 +157,7 @@ public class MainActivity extends Activity {
     java.util.LinkedHashMap<String, WebView> live = new java.util.LinkedHashMap<>(16, 0.75f, true);
     java.util.HashMap<String, Bundle> frozen = new java.util.HashMap<>();
     String lastShortcutId;
+    static final String[] ADS = {"doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com", "google-analytics.com", "adnxs.com", "taboola.com", "outbrain.com", "criteo.com", "scorecardresearch.com", "hotjar.com", "popads.net", "adsterra.com", "propellerads.com"};
     static final String HOOK_JS = "(function(){if(window.__vwHook)return;window.__vwHook=1;"
             + "var c=HTMLAnchorElement.prototype.click;"
             + "HTMLAnchorElement.prototype.click=function(){if(this.download)window.__vwName=this.download;return c.apply(this,arguments);};"
@@ -445,6 +454,28 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                if (!r.isForMainFrame()) {
+                    String h = r.getUrl().getHost();
+                    if (h != null) {
+                        for (String a : ADS) {
+                            if (h.equals(a) || h.endsWith("." + a)) {
+                                return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
+                            }
+                        }
+                    }
+                }
+                return super.shouldInterceptRequest(v, r);
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView v, String u) {
+                Pane pc = paneOf(v);
+                if (pc != null) pc.load.setTo(85);
+                if (prefs.getBoolean("desktop", false)) v.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}m.setAttribute('content','width=1024');})();", null);
+            }
+
+            @Override
             public void onPageStarted(WebView v, String u, Bitmap f) {
                 Pane ps = paneOf(v);
                 if (ps != null) ps.load.start();
@@ -458,6 +489,7 @@ public class MainActivity extends Activity {
                 Pane pp = paneOf(v);
                 if (pp != null && !pp.url.hasFocus()) pp.url.setText(u);
                 v.evaluateJavascript(HOOK_JS, null);
+                if (prefs.getBoolean("desktop", false)) v.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}m.setAttribute('content','width=1024');})();", null);
                 Pane pf = paneOf(v);
                 if (pf != null) pf.load.finish();
                 if (heldClose != null) heldClose.run();
@@ -849,10 +881,10 @@ public class MainActivity extends Activity {
                         if (prof != null) {
                             WebView old = p.web;
                             copyCookiesToProfile(prof, url, cookies);
-                            WebView nw = newWeb(prof);
+                            WebView nw = p.web;
                             live.put(lastShortcutId, nw);
                             setPaneWeb(p, nw);
-                            nw.loadUrl(url);
+                            // page stays as it is, no reload
                             if (!live.containsValue(old)) {
                                 try { old.destroy(); } catch (Exception ignored) { }
                             }
@@ -2250,6 +2282,12 @@ FrameLayout.LayoutParams
         e.apply();
         CookieManager.getInstance().flush();
         if (fileCallback != null) trimLive(0);
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) trimLive(0);
     }
 
     @Override
