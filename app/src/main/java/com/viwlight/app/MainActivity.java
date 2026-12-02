@@ -150,6 +150,7 @@ public class MainActivity extends Activity {
     TextView divider;
     Pane paneA, paneB, first, second, focused;
     TextView btnA, btnSplit, btnB;
+    LinearLayout bottomBar;
     WebView[] stash = new WebView[2];
     int mode = 0;            // 0 = split, 1 = first only, 2 = second only
     boolean stacked = true;  // true = one above the other, false = side by side
@@ -362,7 +363,7 @@ public class MainActivity extends Activity {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = cb;
                 try {
-                    startActivityForResult(params.createIntent(), REQ_FILE);
+                    startActivityForResult(fileIntent(params), REQ_FILE);
                 } catch (Exception e) {
                     fileCallback = null;
                     return false;
@@ -431,6 +432,9 @@ public class MainActivity extends Activity {
         s.setLoadWithOverviewMode(true);
         s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
         w.addJavascriptInterface(new BlobSaver(), "VwBlob");
+        s.setSupportZoom(true);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
         s.setUserAgentString(s.getUserAgentString().replace(" Version/4.0", ""));
         if (prefs.getBoolean("desktop", false)) {
             s.setUserAgentString(DESKTOP_UA);
@@ -491,6 +495,7 @@ public class MainActivity extends Activity {
                 if (pp != null && !pp.url.hasFocus()) pp.url.setText(u);
                 v.evaluateJavascript(HOOK_JS, null);
                 if (prefs.getBoolean("desktop", false)) v.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}m.setAttribute('content','width=1024');})();", null);
+                if (prefs.getBoolean("desktop", false)) v.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}var w=1280,sc=Math.min(1,screen.width/w);m.setAttribute('content','width='+w+',initial-scale='+sc+',minimum-scale=0.1,maximum-scale=5,user-scalable=yes');})();", null);
                 Pane pf = paneOf(v);
                 if (pf != null) pf.load.finish();
                 if (heldClose != null) heldClose.run();
@@ -516,7 +521,7 @@ public class MainActivity extends Activity {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = cb;
                 try {
-                    startActivityForResult(params.createIntent(), REQ_FILE);
+                    startActivityForResult(fileIntent(params), REQ_FILE);
                 } catch (Exception e) {
                     fileCallback = null;
                     return false;
@@ -572,6 +577,36 @@ public class MainActivity extends Activity {
         try { old.onPause(); } catch (Exception ignored) { }
     }
 
+    void applyExtraWindows() {
+        if (bottomBar == null) return;
+        boolean c = prefs.getBoolean("winC", false);
+        boolean d = prefs.getBoolean("winD", false);
+        bottomBar.getChildAt(3).setVisibility(c ? View.VISIBLE : View.GONE);
+        bottomBar.getChildAt(4).setVisibility(d ? View.VISIBLE : View.GONE);
+    }
+
+    void setExtraWindow(int k, boolean on) {
+        prefs.edit().putBoolean(k == 0 ? "winC" : "winD", on).apply();
+        String n = k == 0 ? "C" : "D";
+        if (on) {
+            if (stash[k] == null) {
+                WebView w = newWeb(null);
+                w.loadUrl("about:blank");
+                stash[k] = w;
+            }
+            toast("Window " + n + " added");
+        } else {
+            WebView w = stash[k];
+            stash[k] = null;
+            if (w != null) {
+                try { w.destroy(); } catch (Exception ignored) { }
+            }
+            prefs.edit().remove(k == 0 ? "urlC" : "urlD").apply();
+            toast("Window " + n + " removed");
+        }
+        applyExtraWindows();
+    }
+
     void swapStash(int k) {
         Pane p = focused;
         if (p == null || p.web == null) return;
@@ -579,7 +614,8 @@ public class MainActivity extends Activity {
         WebView other = stash[k];
         if (other == null) {
             other = newWeb(null);
-            other.loadUrl("about:blank");
+            String savedUrl = prefs.getString(k == 0 ? "urlC" : "urlD", null);
+            other.loadUrl(savedUrl != null ? savedUrl : "about:blank");
         }
         stash[k] = cur;
         setPaneWeb(p, other);
@@ -648,6 +684,14 @@ public class MainActivity extends Activity {
             if (en.getValue() == dead) key = en.getKey();
         }
         if (pp == null) {
+            for (int k = 0; k < 2; k++) {
+                if (stash[k] == dead) {
+                    if (last != null && last.startsWith("http")) {
+                        prefs.edit().putString(k == 0 ? "urlC" : "urlD", last).apply();
+                    }
+                    stash[k] = null;
+                }
+            }
             if (key != null) live.remove(key);
             try { dead.destroy(); } catch (Exception ignored) { }
             return;
@@ -689,10 +733,12 @@ public class MainActivity extends Activity {
         IconView gear = new IconView(this, 2);
         gear.setOnClickListener(v -> showSettings());
         tapFx(gear);
-bar.addView(gear, new LinearLayout.LayoutParams(0, -1, 1f))
+        bar.addView(gear, new LinearLayout.LayoutParams(0, -1, 1f));
         btnA = (TextView) bar.getChildAt(0);
         btnSplit = (TextView) bar.getChildAt(1);
         btnB = (TextView) bar.getChildAt(2);
+        bottomBar = bar;
+        applyExtraWindows();
         return bar;
     }
 
@@ -701,7 +747,7 @@ bar.addView(gear, new LinearLayout.LayoutParams(0, -1, 1f))
         b.setTextColor(SOFT);
         b.setOnClickListener(c);
         tapFx(b);
-bar.addView(b, new LinearLayout.LayoutParams(0, -1, 1f))
+        bar.addView(b, new LinearLayout.LayoutParams(0, -1, 1f));
     }
 
     TextView label(String t, int sp) {
@@ -841,6 +887,28 @@ bar.addView(b, new LinearLayout.LayoutParams(0, -1, 1f))
 
     LinearLayout.LayoutParams vlp() {
         return new LinearLayout.LayoutParams(dp(1), dp(18));
+    }
+
+    Intent fileIntent(WebChromeClient.FileChooserParams p) {
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        java.util.ArrayList<String> mimes = new java.util.ArrayList<>();
+        String[] t = p.getAcceptTypes();
+        if (t != null) {
+            for (String s : t) {
+                if (s != null && s.contains("/")) mimes.add(s.trim());
+            }
+        }
+        if (mimes.size() == 1) {
+            i.setType(mimes.get(0));
+        } else if (mimes.size() > 1) {
+            i.putExtra(Intent.EXTRA_MIME_TYPES, mimes.toArray(new String[0]));
+        }
+        if (p.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
+        return i;
     }
 
     void toast(String s) {
@@ -1765,6 +1833,10 @@ bar.addView(b, new LinearLayout.LayoutParams(0, -1, 1f))
                     applyBrowser(paneB, false);
                 });
 
+        c = category(list, "WINDOWS");
+        switchRow(c, "Add window C", "Adds a C button to the bottom bar", prefs.getBoolean("winC", false), (b, on) -> setExtraWindow(0, on));
+        switchRow(c, "Add window D", "Adds a D button to the bottom bar", prefs.getBoolean("winD", false), (b, on) -> setExtraWindow(1, on));
+
         c = category(list, "MEMORY");
         switchRow(c, "Pause hidden panel", "Saves RAM when one panel is full screen", prefs.getBoolean("pauseHidden", true), (b, on) -> {
             prefs.edit().putBoolean("pauseHidden", on).apply();
@@ -2280,7 +2352,19 @@ FrameLayout.LayoutParams
     protected void onActivityResult(int req, int res, Intent data) {
         if (req == REQ_FILE) {
             if (fileCallback != null) {
-                fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+                Uri[] picked = null;
+                if (res == RESULT_OK && data != null) {
+                    if (data.getClipData() != null) {
+                        int n = data.getClipData().getItemCount();
+                        picked = new Uri[n];
+                        for (int k = 0; k < n; k++) {
+                            picked[k] = data.getClipData().getItemAt(k).getUri();
+                        }
+                    } else if (data.getData() != null) {
+                        picked = new Uri[]{data.getData()};
+                    }
+                }
+                fileCallback.onReceiveValue(picked);
                 fileCallback = null;
             }
             return;
@@ -2297,6 +2381,11 @@ FrameLayout.LayoutParams
         String ub = paneB.web.getUrl();
         if (ua != null && ua.startsWith("http")) e.putString("urlA", ua);
         if (ub != null && ub.startsWith("http")) e.putString("urlB", ub);
+        for (int k = 0; k < 2; k++) {
+            String su = null;
+            try { su = stash[k] != null ? stash[k].getUrl() : null; } catch (Exception ignored) { }
+            if (su != null && su.startsWith("http")) e.putString(k == 0 ? "urlC" : "urlD", su);
+        }
         e.apply();
         CookieManager.getInstance().flush();
         if (fileCallback != null) trimLive(0);
