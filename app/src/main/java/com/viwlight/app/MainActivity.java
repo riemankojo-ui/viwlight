@@ -150,6 +150,7 @@ public class MainActivity extends Activity {
     TextView divider;
     Pane paneA, paneB, first, second, focused;
     TextView btnA, btnSplit, btnB;
+    WebView[] stash = new WebView[2];
     int mode = 0;            // 0 = split, 1 = first only, 2 = second only
     boolean stacked = true;  // true = one above the other, false = side by side
     float ratio = 0.5f;
@@ -571,6 +572,21 @@ public class MainActivity extends Activity {
         try { old.onPause(); } catch (Exception ignored) { }
     }
 
+    void swapStash(int k) {
+        Pane p = focused;
+        if (p == null || p.web == null) return;
+        WebView cur = p.web;
+        WebView other = stash[k];
+        if (other == null) {
+            other = newWeb(null);
+            other.loadUrl("about:blank");
+        }
+        stash[k] = cur;
+        setPaneWeb(p, other);
+        String u = other.getUrl();
+        p.url.setText(u == null || u.equals("about:blank") ? "" : u);
+    }
+
     void openShortcut(Pane p, String id, String url) {
         WebView w = live.get(id);
         if (w == null) {
@@ -657,6 +673,8 @@ public class MainActivity extends Activity {
             applyLayout();
         });
         addBtn(bar, "B", v -> showOnly(paneB));
+        addBtn(bar, "C", v -> swapStash(0));
+        addBtn(bar, "D", v -> swapStash(1));
         addBtn(bar, "Swap", v -> {
             Pane t = first;
             first = second;
@@ -671,7 +689,7 @@ public class MainActivity extends Activity {
         IconView gear = new IconView(this, 2);
         gear.setOnClickListener(v -> showSettings());
         tapFx(gear);
-        bar.addView(gear, new LinearLayout.LayoutParams(0, -1, 1f));
+bar.addView(gear, new LinearLayout.LayoutParams(0, -1, 1f))
         btnA = (TextView) bar.getChildAt(0);
         btnSplit = (TextView) bar.getChildAt(1);
         btnB = (TextView) bar.getChildAt(2);
@@ -683,7 +701,7 @@ public class MainActivity extends Activity {
         b.setTextColor(SOFT);
         b.setOnClickListener(c);
         tapFx(b);
-        bar.addView(b, new LinearLayout.LayoutParams(0, -1, 1f));
+bar.addView(b, new LinearLayout.LayoutParams(0, -1, 1f))
     }
 
     TextView label(String t, int sp) {
