@@ -151,6 +151,7 @@ public class MainActivity extends Activity {
     Pane paneA, paneB, first, second, focused;
     TextView btnA, btnSplit, btnB;
     LinearLayout bottomBar;
+    WebView[] webs = new WebView[4];
     String labA = "A", labB = "B";
     String[] slotLab = {"C", "D"};
     WebView[] stash = new WebView[2];
@@ -221,6 +222,8 @@ public class MainActivity extends Activity {
 
         paneA = makePane("A", prefs.getString("urlA", "https://claude.ai"));
         paneB = makePane("B", prefs.getString("urlB", "https://multibundle.vercel.app"));
+        webs[0] = paneA.web;
+        webs[1] = paneB.web;
         first = paneA;
         second = paneB;
         focused = paneA;
@@ -568,6 +571,8 @@ public class MainActivity extends Activity {
     void setPaneWeb(Pane p, WebView w) {
         WebView old = p.web;
         if (old == w) return;
+        int oldSlot = slotOf(old);
+        if (oldSlot >= 0 && slotOf(w) < 0) webs[oldSlot] = w;
         p.root.removeView(old);
         if (w.getParent() instanceof android.view.ViewGroup) {
             ((android.view.ViewGroup) w.getParent()).removeView(w);
@@ -580,7 +585,8 @@ public class MainActivity extends Activity {
     }
 
     String labOf(Pane p) {
-        return p == paneA ? labA : labB;
+        int si = slotOf(p.web);
+        return si < 0 ? "" : slotName(si);
     }
 
     void applyExtraWindows() {
@@ -588,10 +594,82 @@ public class MainActivity extends Activity {
         boolean c = prefs.getBoolean("winC", false);
         boolean d = prefs.getBoolean("winD", false);
         bottomBar.getChildAt(4).setVisibility(c ? View.VISIBLE : View.GONE);
-        bottomBar.getChildAt(4).setVisibility(d ? View.VISIBLE : View.GONE);
+        bottomBar.getChildAt(6).setVisibility(d ? View.VISIBLE : View.GONE);
+    }
+
+    int slotOf(WebView w) {
+        if (w == null) return -1;
+        for (int i = 0; i < 4; i++) {
+            if (webs[i] == w) return i;
+        }
+        return -1;
+    }
+
+    String slotName(int i) {
+        return "ABCD".substring(i, i + 1);
+    }
+
+    WebView ensureWeb(int i) {
+        if (webs[i] == null) {
+            WebView nw = newWeb(null);
+            String su = prefs.getString("url" + slotName(i), null);
+            nw.loadUrl(su != null ? su : "about:blank");
+            webs[i] = nw;
+        }
+        return webs[i];
+    }
+
+    void showWindow(int i) {
+        if (i >= 2 && !prefs.getBoolean(i == 2 ? "winC" : "winD", false)) return;
+        Pane target = null;
+        if (webs[i] != null) {
+            if (paneA.web == webs[i]) target = paneA;
+            else if (paneB.web == webs[i]) target = paneB;
+        }
+        if (target == null) {
+            target = i == 0 ? paneA : (i == 1 ? paneB : (focused != null ? focused : paneA));
+            setPaneWeb(target, ensureWeb(i));
+            String u = target.web.getUrl();
+            target.url.setText(u == null || u.equals("about:blank") ? "" : u);
+        }
+        if (i >= 2 && mode == 0) {
+            setFocused(target);
+            updateTabs();
+        } else {
+            showOnly(target);
+        }
     }
 
     void setExtraWindow(int k, boolean on) {
+        int s = k + 2;
+        prefs.edit().putBoolean(k == 0 ? "winC" : "winD", on).apply();
+        String n = slotName(s);
+        if (on) {
+            ensureWeb(s);
+            toast("Window " + n + " added");
+        } else {
+            WebView w = webs[s];
+            if (w != null) {
+                Pane[] ps = {paneA, paneB};
+                for (int j = 0; j < 2; j++) {
+                    Pane q = ps[j];
+                    if (q.web == w) {
+                        setPaneWeb(q, ensureWeb(j));
+                        String u = q.web.getUrl();
+                        q.url.setText(u == null || u.equals("about:blank") ? "" : u);
+                    }
+                }
+                webs[s] = null;
+                try { w.destroy(); } catch (Exception ignored) { }
+            }
+            prefs.edit().remove("url" + n).apply();
+            toast("Window " + n + " removed");
+        }
+        applyExtraWindows();
+        updateTabs();
+    }
+
+    void setExtraWindowOld(int k, boolean on) {
         prefs.edit().putBoolean(k == 0 ? "winC" : "winD", on).apply();
         String n = k == 0 ? "C" : "D";
         if (on) {
@@ -662,7 +740,7 @@ public class MainActivity extends Activity {
             if (ou != null) other.url.setText(ou);
         } else {
             setPaneWeb(p, w);
-            if (!live.containsValue(mine)) {
+            if (!live.containsValue(mine) && slotOf(mine) < 0) {
                 try { mine.destroy(); } catch (Exception ignored) { }
             }
         }
@@ -680,7 +758,7 @@ public class MainActivity extends Activity {
         while (live.size() > max && it.hasNext()) {
             java.util.Map.Entry<String, WebView> en = it.next();
             WebView t = en.getValue();
-            if (t == paneA.web || t == paneB.web) continue;
+            if (t == paneA.web || t == paneB.web || slotOf(t) >= 0) continue;
             Bundle st = new Bundle();
             try { t.saveState(st); } catch (Exception ignored) { }
             frozen.put(en.getKey(), st);
@@ -697,6 +775,13 @@ public class MainActivity extends Activity {
             if (en.getValue() == dead) key = en.getKey();
         }
         if (pp == null) {
+            int deadSlot = slotOf(dead);
+            if (deadSlot >= 0) {
+                if (last != null && last.startsWith("http")) {
+                    prefs.edit().putString("url" + slotName(deadSlot), last).apply();
+                }
+                webs[deadSlot] = null;
+            }
             for (int k = 0; k < 2; k++) {
                 if (stash[k] == dead) {
                     if (last != null && last.startsWith("http")) {
@@ -724,14 +809,14 @@ public class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(BAR);
-        addBtn(bar, "A", v -> showOnly(paneA));
+        addBtn(bar, "A", v -> showWindow(0));
         addBtn(bar, "Split", v -> {
             mode = 0;
             applyLayout();
         });
-        addBtn(bar, "B", v -> showOnly(paneB));
-        addBtn(bar, "C", v -> swapStash(0));
-        addBtn(bar, "D", v -> swapStash(1));
+        addBtn(bar, "B", v -> showWindow(1));
+        addBtn(bar, "C", v -> showWindow(2));
+        addBtn(bar, "D", v -> showWindow(3));
         addBtn(bar, "Swap", v -> {
             Pane t = first;
             first = second;
@@ -2408,6 +2493,11 @@ FrameLayout.LayoutParams
         String ub = paneB.web.getUrl();
         if (ua != null && ua.startsWith("http")) e.putString("urlA", ua);
         if (ub != null && ub.startsWith("http")) e.putString("urlB", ub);
+        for (int wi = 0; wi < 4; wi++) {
+            String wu = null;
+            try { wu = webs[wi] != null ? webs[wi].getUrl() : null; } catch (Exception ignored) { }
+            if (wu != null && wu.startsWith("http")) e.putString("url" + slotName(wi), wu);
+        }
         for (int k = 0; k < 2; k++) {
             String su = null;
             try { su = stash[k] != null ? stash[k].getUrl() : null; } catch (Exception ignored) { }
