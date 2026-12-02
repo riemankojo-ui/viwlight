@@ -151,6 +151,8 @@ public class MainActivity extends Activity {
     Pane paneA, paneB, first, second, focused;
     TextView btnA, btnSplit, btnB;
     LinearLayout bottomBar;
+    String labA = "A", labB = "B";
+    String[] slotLab = {"C", "D"};
     WebView[] stash = new WebView[2];
     int mode = 0;            // 0 = split, 1 = first only, 2 = second only
     boolean stacked = true;  // true = one above the other, false = side by side
@@ -577,11 +579,15 @@ public class MainActivity extends Activity {
         try { old.onPause(); } catch (Exception ignored) { }
     }
 
+    String labOf(Pane p) {
+        return p == paneA ? labA : labB;
+    }
+
     void applyExtraWindows() {
         if (bottomBar == null) return;
         boolean c = prefs.getBoolean("winC", false);
         boolean d = prefs.getBoolean("winD", false);
-        bottomBar.getChildAt(3).setVisibility(c ? View.VISIBLE : View.GONE);
+        bottomBar.getChildAt(4).setVisibility(c ? View.VISIBLE : View.GONE);
         bottomBar.getChildAt(4).setVisibility(d ? View.VISIBLE : View.GONE);
     }
 
@@ -602,6 +608,9 @@ public class MainActivity extends Activity {
                 try { w.destroy(); } catch (Exception ignored) { }
             }
             prefs.edit().remove(k == 0 ? "urlC" : "urlD").apply();
+            if (labA.equals(n)) labA = "A";
+            if (labB.equals(n)) labB = "B";
+            slotLab[k] = n;
             toast("Window " + n + " removed");
         }
         applyExtraWindows();
@@ -617,10 +626,14 @@ public class MainActivity extends Activity {
             String savedUrl = prefs.getString(k == 0 ? "urlC" : "urlD", null);
             other.loadUrl(savedUrl != null ? savedUrl : "about:blank");
         }
+        String curLab = labOf(p);
+        if (p == paneA) labA = slotLab[k]; else labB = slotLab[k];
+        slotLab[k] = curLab;
         stash[k] = cur;
         setPaneWeb(p, other);
         String u = other.getUrl();
         p.url.setText(u == null || u.equals("about:blank") ? "" : u);
+        updateTabs();
     }
 
     void openShortcut(Pane p, String id, String url) {
@@ -737,6 +750,15 @@ public class MainActivity extends Activity {
         btnA = (TextView) bar.getChildAt(0);
         btnSplit = (TextView) bar.getChildAt(1);
         btnB = (TextView) bar.getChildAt(2);
+        View vC = bar.getChildAt(3);
+        View vD = bar.getChildAt(4);
+        View vSwap = bar.getChildAt(5);
+        View vRot = bar.getChildAt(6);
+        bar.removeViews(3, 4);
+        bar.addView(vRot, 3);
+        bar.addView(vC, 4);
+        bar.addView(vSwap, 5);
+        bar.addView(vD, 6);
         bottomBar = bar;
         applyExtraWindows();
         return bar;
@@ -1560,11 +1582,16 @@ public class MainActivity extends Activity {
     }
 
     void updateTabs() {
-        boolean aOnly = (mode == 1 && first == paneA) || (mode == 2 && second == paneA);
-        boolean bOnly = (mode == 1 && first == paneB) || (mode == 2 && second == paneB);
+        String shown = mode == 1 ? labOf(first) : (mode == 2 ? labOf(second) : "");
+        boolean aOnly = shown.equals("A");
+        boolean bOnly = shown.equals("B");
         mark(btnA, aOnly);
         mark(btnB, bOnly);
         mark(btnSplit, mode == 0);
+        if (bottomBar != null) {
+            mark((TextView) bottomBar.getChildAt(4), shown.equals("C"));
+            mark((TextView) bottomBar.getChildAt(6), shown.equals("D"));
+        }
     }
 
     void mark(TextView b, boolean on) {
