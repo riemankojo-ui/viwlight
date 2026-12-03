@@ -2747,36 +2747,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    void showBannerOld(final String text, final boolean done) { null;
-            }).start();
-            cn.postDelayed(dlCardHide, done ? 1000 : 120000);
-        });
-    }
-
-    void openDownload() {
-        try {
-            Intent i;
-            if (dlUri != null) {
-                i = new Intent(Intent.ACTION_VIEW);
-                i.setDataAndType(dlUri, (dlMime == null || dlMime.isEmpty()) ? "*/*" : dlMime);
-                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } else {
-                i = new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS);
-            }
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-        } catch (Exception e) {
-            try {
-                startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
-            } catch (Exception ignored) {
-            }
-        }
-        if (dlCard != null && dlCardHide != null) {
-            dlCard.removeCallbacks(dlCardHide);
-            dlCard.postDelayed(dlCardHide, 600);
-        }
-    }
-
     void showBannerOld(final String text, final boolean done) {
         runOnUiThread(() -> {
             final android.view.ViewGroup decor = (android.view.ViewGroup) getWindow().getDecorView();
