@@ -180,6 +180,7 @@ public class MainActivity extends Activity {
                     cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, mime);
                     cv.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
                     Uri uri = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    dlUri = uri;
                     java.io.OutputStream os = getContentResolver().openOutputStream(uri);
                     os.write(data);
                     os.close();
@@ -190,6 +191,8 @@ public class MainActivity extends Activity {
                     os.write(data);
                     os.close();
                 }
+                dlFile = name;
+                dlMime = mime;
                 showBanner("Downloaded", true);
             } catch (Exception e) {
                 showBanner("Download failed", true);
@@ -499,6 +502,7 @@ public class MainActivity extends Activity {
                 Pane pp = paneOf(v);
                 if (pp != null && !pp.url.hasFocus()) pp.url.setText(u);
                 v.evaluateJavascript(HOOK_JS, null);
+                if (u != null && !hostKey(u).equals("google.com")) quickRecord(u);
                 if (prefs.getBoolean("desktop", false)) v.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}m.setAttribute('content','width=1024');})();", null);
                 if (prefs.getBoolean("desktop", false)) v.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}var w=1280,sc=Math.min(1,screen.width/w);m.setAttribute('content','width='+w+',initial-scale='+sc+',minimum-scale=0.1,maximum-scale=5,user-scalable=yes');})();", null);
                 Pane pf = paneOf(v);
@@ -568,6 +572,25 @@ public class MainActivity extends Activity {
         return w;
     }
 
+    void kick(final WebView w) {
+        if (w == null) return;
+        w.requestLayout();
+        w.invalidate();
+        w.postDelayed(() -> {
+            if (w.isAttachedToWindow() && w.getVisibility() == View.VISIBLE) {
+                w.setVisibility(View.INVISIBLE);
+                w.setVisibility(View.VISIBLE);
+                w.invalidate();
+            }
+        }, 80);
+        w.postDelayed(() -> {
+            if (w.isAttachedToWindow()) w.invalidate();
+        }, 300);
+        w.postDelayed(() -> {
+            if (w.isAttachedToWindow()) w.invalidate();
+        }, 600);
+    }
+
     void setPaneWeb(Pane p, WebView w) {
         WebView old = p.web;
         if (old == w) return;
@@ -580,7 +603,10 @@ public class MainActivity extends Activity {
         p.root.addView(w, new LinearLayout.LayoutParams(-1, 0, 1f));
         p.web = w;
         try { w.onResume(); } catch (Exception ignored) { }
+        w.requestFocus();
+        hideQuick();
         syncLoad(p);
+        kick(w);
         try { old.onPause(); } catch (Exception ignored) { }
     }
 
@@ -590,6 +616,24 @@ public class MainActivity extends Activity {
     }
 
     void applyExtraWindows() {
+        if (bottomBar == null || winBtn[2] == null || winBtn[3] == null) return;
+        boolean c = prefs.getBoolean("winC", false);
+        boolean d = prefs.getBoolean("winD", false);
+        ((View) winBtn[2].getParent()).setVisibility(c ? View.VISIBLE : View.GONE);
+        ((View) winBtn[3].getParent()).setVisibility(d ? View.VISIBLE : View.GONE);
+    }
+
+    void applyExtraWindowsV1() {
+        if (bottomBar == null || winBtn[2] == null) return;
+        boolean c = prefs.getBoolean("winC", false);
+        boolean d = prefs.getBoolean("winD", false);
+        winBtn[2].setVisibility(c ? View.VISIBLE : View.GONE);
+        winDiv[2].setVisibility(c ? View.VISIBLE : View.GONE);
+        winBtn[3].setVisibility(d ? View.VISIBLE : View.GONE);
+        winDiv[3].setVisibility(d ? View.VISIBLE : View.GONE);
+    }
+
+    void applyExtraWindowsOld() {
         if (bottomBar == null) return;
         boolean c = prefs.getBoolean("winC", false);
         boolean d = prefs.getBoolean("winD", false);
@@ -805,7 +849,130 @@ public class MainActivity extends Activity {
     boolean holdSearch = false;
     Runnable heldClose = null;
 
+    TextView[] winBtn = new TextView[4];
+    View[] winDiv = new View[4];
+    IconView icSplit;
+
+    void addWin(LinearLayout bar, int i) {
+        FrameLayout slot = new FrameLayout(this);
+        TextView t = label(String.valueOf(i + 1), 15);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.TRANSPARENT);
+        g.setStroke(dp(2), Color.parseColor("#3A4250"));
+        t.setBackground(g);
+        t.setOnClickListener(v -> showWindow(i));
+        tapFx(t);
+        slot.addView(t, new FrameLayout.LayoutParams(dp(34), dp(32), Gravity.CENTER));
+        bar.addView(slot, new LinearLayout.LayoutParams(0, -1, 1f));
+        winBtn[i] = t;
+    }
+
     View buildBottomBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(BAR);
+        icSplit = new IconView(this, 8);
+        icSplit.setOnClickListener(v -> {
+            mode = 0;
+            applyLayout();
+        });
+        tapFx(icSplit);
+        IconView icRot = new IconView(this, 10);
+        icRot.setOnClickListener(v -> {
+            stacked = !stacked;
+            prefs.edit().putBoolean("stacked", stacked).apply();
+            applyLayout();
+            if (icSplit != null) icSplit.invalidate();
+        });
+        tapFx(icRot);
+        IconView icSwap = new IconView(this, 9);
+        icSwap.setOnClickListener(v -> {
+            Pane t = first;
+            first = second;
+            second = t;
+            rebuild();
+        });
+        tapFx(icSwap);
+        IconView gear = new IconView(this, 2);
+        gear.setOnClickListener(v -> showSettings());
+        tapFx(gear);
+        addWin(bar, 0);
+        bar.addView(icSplit, new LinearLayout.LayoutParams(0, -1, 1f));
+        addWin(bar, 1);
+        bar.addView(icRot, new LinearLayout.LayoutParams(0, -1, 1f));
+        addWin(bar, 2);
+        bar.addView(icSwap, new LinearLayout.LayoutParams(0, -1, 1f));
+        addWin(bar, 3);
+        bar.addView(gear, new LinearLayout.LayoutParams(0, -1, 1f));
+        bottomBar = bar;
+        applyExtraWindows();
+        return bar;
+    }
+
+    View buildBottomBarV1() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(BAR);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        GradientDrawable cg = new GradientDrawable();
+        cg.setColor(Color.TRANSPARENT);
+        cg.setStroke(dp(1), Color.parseColor("#3A4250"));
+        card.setBackground(cg);
+        for (int i = 0; i < 4; i++) {
+            final int w = i;
+            if (i > 0) {
+                View dv = new View(this);
+                dv.setBackgroundColor(Color.parseColor("#3A4250"));
+                card.addView(dv, new LinearLayout.LayoutParams(dp(1), -1));
+                winDiv[i] = dv;
+            }
+            TextView t = label(String.valueOf(i + 1), 15);
+            t.setOnClickListener(v -> showWindow(w));
+            tapFx(t);
+            card.addView(t, new LinearLayout.LayoutParams(dp(34), -1));
+            winBtn[i] = t;
+        }
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, dp(32));
+        clp.setMargins(dp(10), 0, dp(4), 0);
+        bar.addView(card, clp);
+        icSplit = new IconView(this, 8);
+        icSplit.setOnClickListener(v -> {
+            mode = 0;
+            applyLayout();
+        });
+        tapFx(icSplit);
+        bar.addView(icSplit, new LinearLayout.LayoutParams(0, -1, 1f));
+        IconView icSwap = new IconView(this, 9);
+        icSwap.setOnClickListener(v -> {
+            Pane t = first;
+            first = second;
+            second = t;
+            rebuild();
+        });
+        tapFx(icSwap);
+        bar.addView(icSwap, new LinearLayout.LayoutParams(0, -1, 1f));
+        IconView icRot = new IconView(this, 10);
+        icRot.setOnClickListener(v -> {
+            stacked = !stacked;
+            prefs.edit().putBoolean("stacked", stacked).apply();
+            applyLayout();
+            if (icSplit != null) icSplit.invalidate();
+        });
+        tapFx(icRot);
+        bar.addView(icRot, new LinearLayout.LayoutParams(0, -1, 1f));
+        IconView gear = new IconView(this, 2);
+        gear.setOnClickListener(v -> showSettings());
+        tapFx(gear);
+        bar.addView(gear, new LinearLayout.LayoutParams(0, -1, 1f));
+        bottomBar = bar;
+        applyExtraWindows();
+        return bar;
+    }
+
+    View buildBottomBarOld() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(BAR);
@@ -911,6 +1078,19 @@ public class MainActivity extends Activity {
                     float rr = r * 0.9f;
                     c.drawArc(new android.graphics.RectF(cx - rr, cy - rr, cx + rr, cy + rr), 40, 280, false, paint);
                     double th = Math.toRadians(-40);
+                    float qx = cx + (float) Math.cos(th) * rr, qy = cy + (float) Math.sin(th) * rr;
+                    float ux = (float) -Math.sin(th), uy = (float) Math.cos(th);
+                    float nx = (float) Math.cos(th), ny = (float) Math.sin(th);
+                    Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    fp.setStyle(Paint.Style.FILL);
+                    fp.setColor(paint.getColor());
+                    android.graphics.Path ap = new android.graphics.Path();
+                    ap.moveTo(qx + ux * dp(7), qy + uy * dp(7));
+                    ap.lineTo(qx + nx * dp(4), qy + ny * dp(4));
+                    ap.lineTo(qx - nx * dp(4), qy - ny * dp(4));
+                    ap.close();
+                    c.drawPath(ap, fp);
+                    if (true) return;
                     float px = cx + (float) Math.cos(th) * rr, py = cy + (float) Math.sin(th) * rr;
                     float tx = (float) -Math.sin(th), ty = (float) Math.cos(th);
                     for (int s = -1; s <= 1; s += 2) {
@@ -930,6 +1110,32 @@ public class MainActivity extends Activity {
                 } else if (type == 7) {
                     c.drawRoundRect(cx - dp(5), cy - dp(9), cx + dp(5), cy + dp(9), dp(3), dp(3), paint);
                     c.drawLine(cx - dp(2), cy + dp(6), cx + dp(2), cy + dp(6), paint);
+                } else if (type == 8) {
+                    c.drawRect(cx - dp(11), cy - dp(9), cx + dp(11), cy + dp(9), paint);
+                    if (stacked) c.drawLine(cx - dp(11), cy, cx + dp(11), cy, paint);
+                    else c.drawLine(cx, cy - dp(9), cx, cy + dp(9), paint);
+                } else if (type == 9) {
+                    c.drawLine(cx - dp(11), cy - dp(5), cx + dp(11), cy - dp(5), paint);
+                    c.drawLine(cx + dp(11), cy - dp(5), cx + dp(6), cy - dp(9), paint);
+                    c.drawLine(cx + dp(11), cy - dp(5), cx + dp(6), cy - dp(1), paint);
+                    c.drawLine(cx - dp(11), cy + dp(5), cx + dp(11), cy + dp(5), paint);
+                    c.drawLine(cx - dp(11), cy + dp(5), cx - dp(6), cy + dp(1), paint);
+                    c.drawLine(cx - dp(11), cy + dp(5), cx - dp(6), cy + dp(9), paint);
+                } else if (type == 10) {
+                    float rr = dp(9);
+                    for (int h = 0; h < 2; h++) {
+                        float st = 200 + 180 * h;
+                        c.drawArc(new android.graphics.RectF(cx - rr, cy - rr, cx + rr, cy + rr), st, 120, false, paint);
+                        double th = Math.toRadians(st + 120);
+                        float px = cx + (float) Math.cos(th) * rr, py = cy + (float) Math.sin(th) * rr;
+                        float tx = (float) -Math.sin(th), ty = (float) Math.cos(th);
+                        for (int s = -1; s <= 1; s += 2) {
+                            double a = Math.toRadians(150) * s;
+                            float rx = (float) (tx * Math.cos(a) - ty * Math.sin(a));
+                            float ry = (float) (tx * Math.sin(a) + ty * Math.cos(a));
+                            c.drawLine(px, py, px + rx * dp(5), py + ry * dp(5), paint);
+                        }
+                    }
                 } else if (type == 3) {
                     c.drawCircle(cx - dp(2), cy - dp(2), dp(6), paint);
                     c.drawLine(cx + dp(3), cy + dp(3), cx + dp(8), cy + dp(8), paint);
@@ -1668,6 +1874,37 @@ public class MainActivity extends Activity {
 
     void updateTabs() {
         String shown = mode == 1 ? labOf(first) : (mode == 2 ? labOf(second) : "");
+        for (int i = 0; i < 4; i++) {
+            if (winBtn[i] == null) continue;
+            boolean on = shown.equals(slotName(i));
+            winBtn[i].setTextColor(on ? ACCENT : SOFT);
+            GradientDrawable wg = new GradientDrawable();
+            wg.setColor(on ? BAR_FOCUS : Color.TRANSPARENT);
+            wg.setStroke(dp(2), Color.parseColor("#3A4250"));
+            winBtn[i].setBackground(wg);
+        }
+        if (icSplit != null) {
+            icSplit.paint.setColor(mode == 0 ? ACCENT : SOFT);
+            icSplit.invalidate();
+        }
+    }
+
+    void updateTabsV2() {
+        String shown = mode == 1 ? labOf(first) : (mode == 2 ? labOf(second) : "");
+        for (int i = 0; i < 4; i++) {
+            if (winBtn[i] == null) continue;
+            boolean on = shown.equals(slotName(i));
+            winBtn[i].setTextColor(on ? ACCENT : SOFT);
+            winBtn[i].setBackgroundColor(on ? BAR_FOCUS : Color.TRANSPARENT);
+        }
+        if (icSplit != null) {
+            icSplit.paint.setColor(mode == 0 ? ACCENT : SOFT);
+            icSplit.invalidate();
+        }
+    }
+
+    void updateTabsOld() {
+        String shown = mode == 1 ? labOf(first) : (mode == 2 ? labOf(second) : "");
         boolean aOnly = shown.equals("A");
         boolean bOnly = shown.equals("B");
         mark(btnA, aOnly);
@@ -2167,7 +2404,10 @@ public class MainActivity extends Activity {
         // the hidden pane is paused to save RAM/CPU, and wakes when shown again
         updateTabs();
         if (mode == 2 && prefs.getBoolean("pauseHidden", true)) first.web.onPause(); else first.web.onResume();
+        if (mode != 2) kick(first.web);
+        if (mode != 1) kick(second.web);
         if (mode == 1 && prefs.getBoolean("pauseHidden", true)) second.web.onPause(); else second.web.onResume();
+        syncStatusBar();
     }
 
     void applyWeights() {
@@ -2184,10 +2424,19 @@ public class MainActivity extends Activity {
         return stacked ? new LinearLayout.LayoutParams(-1, 0, w) : new LinearLayout.LayoutParams(0, -1, w);
     }
 
+    void syncStatusBar() {
+        if (first == null || second == null) return;
+        Pane top = mode == 1 ? first : (mode == 2 ? second : (stacked ? first : focused));
+        if (top == null) top = first;
+        int col = top == focused ? BAR_FOCUS : BAR;
+        getWindow().setStatusBarColor(col);
+    }
+
     void setFocused(Pane p) {
         focused = p;
         paneA.root.getChildAt(0).setBackgroundColor(p == paneA ? BAR_FOCUS : BAR);
         paneB.root.getChildAt(0).setBackgroundColor(p == paneB ? BAR_FOCUS : BAR);
+        syncStatusBar();
     }
 
     void go(Pane p, String text) {
@@ -2352,7 +2601,183 @@ public class MainActivity extends Activity {
     boolean dlRegistered;
     java.util.HashSet<Long> dlIds = new java.util.HashSet<>();
 
+    String dlFile = "Download";
+    Uri dlUri;
+    String dlMime;
+    boolean dlDone;
+    boolean dlOk;
+    LinearLayout dlCard;
+    TextView dlNameTv, dlStateTv, dlOpenBtn;
+    View dlIconV;
+    android.widget.ProgressBar dlProg;
+    Runnable dlCardHide;
+
     void showBanner(final String text, final boolean done) {
+        runOnUiThread(() -> {
+            final android.view.ViewGroup decor = (android.view.ViewGroup) getWindow().getDecorView();
+            final boolean ok = done && text.startsWith("Downloaded");
+            if (dlCard != null && dlCardHide != null) dlCard.removeCallbacks(dlCardHide);
+            boolean fresh = dlCard == null || dlCard.getParent() == null;
+            if (fresh) {
+                dlCard = new LinearLayout(this);
+                dlCard.setOrientation(LinearLayout.HORIZONTAL);
+                dlCard.setGravity(Gravity.CENTER_VERTICAL);
+                dlCard.setPadding(dp(12), 0, dp(8), 0);
+                int softCard = Color.parseColor("#20262F");
+                dlCard.setBackground(round(softCard, 14, softCard));
+                dlCard.setElevation(0f);
+
+                dlIconV = new View(this) {
+                    @Override
+                    protected void onDraw(Canvas c) {
+                        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                        p.setStyle(Paint.Style.STROKE);
+                        p.setStrokeWidth(dp(2));
+                        p.setStrokeCap(Paint.Cap.ROUND);
+                        p.setStrokeJoin(Paint.Join.ROUND);
+                        p.setColor(dlDone ? ACCENT : SOFT);
+                        float w = getWidth(), h = getHeight();
+                        android.graphics.Path a = new android.graphics.Path();
+                        if (dlOk) {
+                            a.moveTo(w * .25f, h * .44f);
+                            a.lineTo(w * .42f, h * .61f);
+                            a.lineTo(w * .75f, h * .25f);
+                            a.moveTo(w * .2f, h * .83f);
+                            a.lineTo(w * .8f, h * .83f);
+                        } else {
+                            a.moveTo(w * .5f, h * .17f);
+                            a.lineTo(w * .5f, h * .62f);
+                            a.moveTo(w * .29f, h * .46f);
+                            a.lineTo(w * .5f, h * .67f);
+                            a.lineTo(w * .71f, h * .46f);
+                            a.moveTo(w * .2f, h * .83f);
+                            a.lineTo(w * .8f, h * .83f);
+                        }
+                        c.drawPath(a, p);
+                    }
+                };
+                dlCard.addView(dlIconV, new LinearLayout.LayoutParams(dp(22), dp(22)));
+
+                LinearLayout meta = new LinearLayout(this);
+                meta.setOrientation(LinearLayout.VERTICAL);
+                meta.setGravity(Gravity.CENTER_VERTICAL);
+                meta.setPadding(dp(10), 0, dp(8), 0);
+                dlNameTv = new TextView(this);
+                dlNameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                dlNameTv.setTextColor(Color.parseColor("#D5DAE3"));
+                dlNameTv.setSingleLine(true);
+                dlNameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                meta.addView(dlNameTv, new LinearLayout.LayoutParams(-1, -2));
+                dlStateTv = new TextView(this);
+                dlStateTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                dlStateTv.setTextColor(SOFT);
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+                slp.topMargin = dp(2);
+                meta.addView(dlStateTv, slp);
+                dlProg = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                dlProg.setIndeterminate(true);
+                dlProg.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, dp(3));
+                plp.topMargin = dp(4);
+                meta.addView(dlProg, plp);
+                dlCard.addView(meta, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                dlOpenBtn = new TextView(this);
+                dlOpenBtn.setText("Open");
+                dlOpenBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                dlOpenBtn.setTextColor(ACCENT);
+                dlOpenBtn.setGravity(Gravity.CENTER);
+                dlOpenBtn.setBackgroundColor(Color.TRANSPARENT);
+                dlOpenBtn.setOnClickListener(v -> openDownload());
+                tapFx(dlOpenBtn);
+                dlCard.addView(dlOpenBtn, new LinearLayout.LayoutParams(dp(64), dp(36)));
+
+                int cw = Math.min(dp(360), getResources().getDisplayMetrics().widthPixels - dp(24));
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(cw, dp(56), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                lp.topMargin = dp(72);
+                decor.addView(dlCard, lp);
+                dlCard.setTranslationY(-dp(140));
+                dlCard.setAlpha(0f);
+                dlCard.animate().translationY(0).alpha(1f).setDuration(260)
+                        .setInterpolator(new DecelerateInterpolator()).start();
+            }
+            dlDone = done;
+            dlOk = ok;
+            dlNameTv.setText(dlFile);
+            dlStateTv.setText(text);
+            dlProg.setVisibility(done ? View.GONE : View.VISIBLE);
+            dlOpenBtn.setVisibility(ok ? View.VISIBLE : View.GONE);
+            dlIconV.invalidate();
+            if (ok) {
+                dlIconV.setScaleX(0.6f);
+                dlIconV.setScaleY(0.6f);
+                dlIconV.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                        .setInterpolator(new OvershootInterpolator()).start();
+            }
+            final LinearLayout cn = dlCard;
+            dlCardHide = () -> cn.animate().translationY(-dp(140)).alpha(0f).setDuration(240).withEndAction(() -> {
+                decor.removeView(cn);
+                if (dlCard == cn) dlCard = null;
+            }).start();
+            cn.postDelayed(dlCardHide, done ? 1000 : 120000);
+        });
+    }
+
+    void openDownload() {
+        try {
+            Intent i;
+            if (dlUri != null) {
+                i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(dlUri, (dlMime == null || dlMime.isEmpty()) ? "*/*" : dlMime);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } else {
+                i = new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS);
+            }
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
+            } catch (Exception ignored) {
+            }
+        }
+        if (dlCard != null && dlCardHide != null) {
+            dlCard.removeCallbacks(dlCardHide);
+            dlCard.postDelayed(dlCardHide, 600);
+        }
+    }
+
+    void showBannerOld(final String text, final boolean done) { null;
+            }).start();
+            cn.postDelayed(dlCardHide, done ? 1000 : 120000);
+        });
+    }
+
+    void openDownload() {
+        try {
+            Intent i;
+            if (dlUri != null) {
+                i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(dlUri, (dlMime == null || dlMime.isEmpty()) ? "*/*" : dlMime);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } else {
+                i = new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS);
+            }
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
+            } catch (Exception ignored) {
+            }
+        }
+        if (dlCard != null && dlCardHide != null) {
+            dlCard.removeCallbacks(dlCardHide);
+            dlCard.postDelayed(dlCardHide, 600);
+        }
+    }
+
+    void showBannerOld(final String text, final boolean done) {
         runOnUiThread(() -> {
             final android.view.ViewGroup decor = (android.view.ViewGroup) getWindow().getDecorView();
             if (dlBanner != null && dlHide != null) dlBanner.removeCallbacks(dlHide);
@@ -2415,6 +2840,15 @@ FrameLayout.LayoutParams
                     }
                 } catch (Exception ignored) {
                 }
+                if (ok) {
+                    try {
+                        DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                        dlUri = dm.getUriForDownloadedFile(id);
+                        String mt = dm.getMimeTypeForDownloadedFile(id);
+                        if (mt != null) dlMime = mt;
+                    } catch (Exception ignored) {
+                    }
+                }
                 showBanner(ok ? "Downloaded" : "Download failed", true);
             }
         };
@@ -2427,6 +2861,9 @@ FrameLayout.LayoutParams
         try {
             if (u.startsWith("blob:") || u.startsWith("data:")) {
                 Pane dpane = paneOf(w);
+                dlFile = URLUtil.guessFileName(u, cd, mime);
+                dlUri = null;
+                dlMime = mime;
                 showBanner("Downloading", false);
                 saveBlob(dpane != null ? dpane : focused, u, cd, mime);
                 return;
@@ -2442,6 +2879,9 @@ FrameLayout.LayoutParams
             r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
             long id = ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
             dlIds.add(id);
+            dlFile = name;
+            dlUri = null;
+            dlMime = mime;
             showBanner("Downloading", false);
         } catch (Exception e) {
             showBanner("Download failed", true);
