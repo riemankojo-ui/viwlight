@@ -378,6 +378,32 @@ public class MainActivity extends Activity {
                 }
                 return true;
             }
+
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, android.os.Message resultMsg) {
+                if (prefs.getBoolean("fix_google_login", false)) {
+                    WebView newWeb = new WebView(MainActivity.this);
+                    newWeb.getSettings().setJavaScriptEnabled(true);
+                    newWeb.getSettings().setDomStorageEnabled(true);
+                    newWeb.setWebViewClient(new WebViewClient() {
+                        @Override
+                        public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                            String u = r.getUrl().toString();
+                            if (u.startsWith("http://") || u.startsWith("https://")) {
+                                Pane p = paneOf(view);
+                                if (p != null) p.web.loadUrl(u);
+                                return true;
+                            }
+                            return false;
+                        }
+                    });
+                    WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                    transport.setWebView(newWeb);
+                    resultMsg.sendToTarget();
+                    return true;
+                }
+                return false;
+            }
         });
 
         p.web.setDownloadListener((u, ua, cd, mime, len) -> {
@@ -471,6 +497,10 @@ public class MainActivity extends Activity {
                 if (!r.isForMainFrame()) {
                     String h = r.getUrl().getHost();
                     if (h != null) {
+                        if (prefs.getBoolean("fix_google_login", false) && 
+                           (h.contains("google.com") || h.contains("gstatic.com") || h.contains("googleusercontent.com"))) {
+                            return super.shouldInterceptRequest(v, r);
+                        }
                         for (String a : ADS) {
                             if (h.equals(a) || h.endsWith("." + a)) {
                                 return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
@@ -502,6 +532,9 @@ public class MainActivity extends Activity {
                 Pane pp = paneOf(v);
                 if (pp != null && !pp.url.hasFocus()) pp.url.setText(u);
                 v.evaluateJavascript(HOOK_JS, null);
+                if (prefs.getBoolean("stopInputZoom", false)) {
+                    v.evaluateJavascript("(function(){if(window.__vwNoZoom)return;window.__vwNoZoom=1;var s=document.createElement('style');s.innerHTML='input,textarea,select{font-size:16px !important;}';document.head.appendChild(s);})();", null);
+                }
                 if (u != null && !hostKey(u).equals("google.com")) quickRecord(u);
                 if (prefs.getBoolean("desktop", false)) v.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}m.setAttribute('content','width=1024');})();", null);
                 if (prefs.getBoolean("desktop", false)) v.evaluateJavascript("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}var w=1280,sc=Math.min(1,screen.width/w);m.setAttribute('content','width='+w+',initial-scale='+sc+',minimum-scale=0.1,maximum-scale=5,user-scalable=yes');})();", null);
@@ -1997,6 +2030,7 @@ public class MainActivity extends Activity {
     }
 
     static final String DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+    static final String CHROME_MOBILE_UA = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
 
     void animateIn(View v, int dir) {
         int style = prefs.getInt("anim", 1);
@@ -2077,13 +2111,26 @@ public class MainActivity extends Activity {
         WebSettings s = p.web.getSettings();
         s.setTextZoom(prefs.getInt("textZoom", 100));
         boolean desk = prefs.getBoolean("desktop", false);
-        Object tag = p.web.getTag();
-        boolean prev = tag instanceof Boolean && (Boolean) tag;
-        if (desk != prev) {
-            s.setUseWideViewPort(desk);
+        boolean fixGoogle = prefs.getBoolean("fix_google_login", false);
+        
+        String newUA = WebSettings.getDefaultUserAgent(this).replace("; wv", "").replace(" Version/4.0", "");
+        
+        if (fixGoogle) {
+            newUA = CHROME_MOBILE_UA;
+            s.setUseWideViewPort(true);
             s.setLoadWithOverviewMode(true);
-            s.setUserAgentString(desk ? DESKTOP_UA : WebSettings.getDefaultUserAgent(this).replace("; wv", "").replace(" Version/4.0", ""));
-            p.web.setTag(desk);
+        } else if (desk) {
+            newUA = DESKTOP_UA;
+            s.setUseWideViewPort(true);
+            s.setLoadWithOverviewMode(true);
+        } else {
+            s.setUseWideViewPort(false);
+            s.setLoadWithOverviewMode(false);
+        }
+
+        if (!s.getUserAgentString().equals(newUA)) {
+            s.setUserAgentString(newUA);
+            p.web.setTag(fixGoogle || desk);
             if (reload) p.web.reload();
         }
     }
@@ -2170,6 +2217,16 @@ public class MainActivity extends Activity {
         });
 
         c = category(list, "BROWSER");
+        switchRow(c, "Fix Google Login", "Spoofs Chrome User-Agent and disables adblocking for Google domains to fix blank login pages", prefs.getBoolean("fix_google_login", false), (b, on) -> {
+            prefs.edit().putBoolean("fix_google_login", on).apply();
+            applyBrowser(paneA, true);
+            applyBrowser(paneB, true);
+        });
+        switchRow(c, "Stop Input Zoom", "Stops the screen from zooming in when you tap a text field (pinch-to-zoom still works)", prefs.getBoolean("stopInputZoom", false), (b, on) -> {
+            prefs.edit().putBoolean("stopInputZoom", on).apply();
+            paneA.web.reload();
+            paneB.web.reload();
+        });
         switchRow(c, "Desktop site", "Ask websites for the laptop version", prefs.getBoolean("desktop", false), (b, on) -> {
             prefs.edit().putBoolean("desktop", on).apply();
             syncDeskIcons();
